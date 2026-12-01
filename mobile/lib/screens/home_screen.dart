@@ -5,13 +5,16 @@ import 'package:material_ui/material_ui.dart';
 import '../api/api_client.dart';
 import '../models/item.dart';
 import '../state/inventory_store.dart';
+import '../state/session_store.dart';
 import '../widgets/item_tile.dart';
+import 'household_screen.dart';
 import 'item_form_screen.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.store});
+  const HomeScreen({super.key, required this.store, required this.session});
 
   final InventoryStore store;
+  final SessionStore session;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -26,6 +29,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    // 前の家族のデータを出さないように捨ててから読み込む
+    store.reset();
     store.refresh();
   }
 
@@ -90,12 +95,23 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 onChanged: _onSearchChanged,
               )
-            : const Text('冷蔵庫の在庫'),
+            : ListenableBuilder(
+                listenable: widget.session,
+                builder: (context, _) =>
+                    Text(widget.session.household?.name ?? '冷蔵庫の在庫'),
+              ),
         actions: [
           IconButton(
             tooltip: _searching ? '検索を閉じる' : '検索',
             icon: Icon(_searching ? Icons.close : Icons.search),
             onPressed: _toggleSearch,
+          ),
+          IconButton(
+            tooltip: '家族',
+            icon: const Icon(Icons.group_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => HouseholdScreen(session: widget.session)),
+            ),
           ),
         ],
       ),

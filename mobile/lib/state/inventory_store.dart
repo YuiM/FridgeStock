@@ -5,9 +5,12 @@ import '../models/item.dart';
 
 /// 在庫一覧の状態。画面はこれを ListenableBuilder で購読する。
 class InventoryStore extends ChangeNotifier {
-  InventoryStore(this.api);
+  InventoryStore(this.api, {this.onUnauthorized});
 
   final ApiClient api;
+
+  /// 家族への参加が取り消されていた（401）ときに呼ばれる
+  final VoidCallback? onUnauthorized;
 
   List<Item> items = const [];
   InventorySummary? summary;
@@ -36,6 +39,7 @@ class InventoryStore extends ChangeNotifier {
       summary = results[1] as InventorySummary;
     } on ApiException catch (e) {
       if (requestId != _requestId) return;
+      if (e.isUnauthorized) onUnauthorized?.call();
       error = e.message;
     } finally {
       if (requestId == _requestId) {
@@ -43,6 +47,17 @@ class InventoryStore extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  /// 家族を切り替えたときなどに表示中のデータを捨てる
+  void reset() {
+    _requestId++;
+    items = const [];
+    summary = null;
+    error = null;
+    loading = false;
+    locationFilter = null;
+    query = '';
   }
 
   Future<void> setLocationFilter(StorageLocation? location) {

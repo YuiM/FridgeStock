@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../models/household.dart';
 import '../models/item.dart';
 
 /// API のベース URL。`--dart-define=API_BASE_URL=http://192.168.x.x:8080` で上書きできる。
@@ -21,6 +22,9 @@ class ApiException implements Exception {
   final String message;
   final int? statusCode;
 
+  /// 家族に参加していない／参加が取り消された
+  bool get isUnauthorized => statusCode == 401;
+
   @override
   String toString() => message;
 }
@@ -33,47 +37,89 @@ class ApiClient {
   final http.Client _client;
   final String baseUrl;
 
-  static const _jsonHeaders = {'content-type': 'application/json'};
+  /// この端末の家族トークン。null なら未参加。
+  String? token;
+
   static const _timeout = Duration(seconds: 10);
+
+  Map<String, String> _headers({bool json = false}) => {
+        if (json) 'content-type': 'application/json',
+        if (token != null) 'authorization': 'Bearer $token',
+      };
 
   Uri _uri(String path, [Map<String, String>? query]) =>
       Uri.parse('$baseUrl$path').replace(queryParameters: query);
+
+  // ---------- 家族 ----------
+
+  Future<HouseholdSession> createHousehold(String name) async {
+    final body = await _send(() => _client.post(_uri('/api/households'),
+        headers: _headers(json: true), body: jsonEncode({'name': name})));
+    return HouseholdSession.fromJson(body as Map<String, dynamic>);
+  }
+
+  Future<HouseholdSession> joinHousehold(String inviteCode) async {
+    final body = await _send(() => _client.post(_uri('/api/households/join'),
+        headers: _headers(json: true), body: jsonEncode({'invite_code': inviteCode})));
+    return HouseholdSession.fromJson(body as Map<String, dynamic>);
+  }
+
+  Future<Household> fetchHousehold() async {
+    final body = await _send(() => _client.get(_uri('/api/household'), headers: _headers()));
+    return Household.fromJson(body as Map<String, dynamic>);
+  }
+
+  Future<Household> regenerateInviteCode() async {
+    final body = await _send(
+        () => _client.post(_uri('/api/household/invite-code'), headers: _headers()));
+    return Household.fromJson(body as Map<String, dynamic>);
+  }
+
+  /// この端末だけ家族から抜ける
+  Future<void> leaveHousehold() async {
+    await _send(() => _client.delete(_uri('/api/session'), headers: _headers()));
+  }
+
+  // ---------- 在庫 ----------
 
   Future<List<Item>> fetchItems({StorageLocation? location, String? query}) async {
     final params = <String, String>{
       if (location != null) 'location': location.name,
       if (query != null && query.trim().isNotEmpty) 'q': query.trim(),
     };
-    final body = await _send(() => _client.get(_uri('/api/items', params.isEmpty ? null : params)));
+    final body = await _send(() => _client.get(
+        _uri('/api/items', params.isEmpty ? null : params),
+        headers: _headers()));
     return (body as List).map((e) => Item.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<InventorySummary> fetchSummary({int soonDays = 3}) async {
-    final body = await _send(
-        () => _client.get(_uri('/api/summary', {'soon_days': '$soonDays'})));
+    final body = await _send(() => _client.get(
+        _uri('/api/summary', {'soon_days': '$soonDays'}),
+        headers: _headers()));
     return InventorySummary.fromJson(body as Map<String, dynamic>);
   }
 
   Future<Item> createItem(ItemInput input) async {
     final body = await _send(() => _client.post(_uri('/api/items'),
-        headers: _jsonHeaders, body: jsonEncode(input.toJson())));
+        headers: _headers(json: true), body: jsonEncode(input.toJson())));
     return Item.fromJson(body as Map<String, dynamic>);
   }
 
   Future<Item> updateItem(String id, ItemInput input) async {
     final body = await _send(() => _client.patch(_uri('/api/items/$id'),
-        headers: _jsonHeaders, body: jsonEncode(input.toJson())));
+        headers: _headers(json: true), body: jsonEncode(input.toJson())));
     return Item.fromJson(body as Map<String, dynamic>);
   }
 
   Future<void> deleteItem(String id) async {
-    await _send(() => _client.delete(_uri('/api/items/$id')));
+    await _send(() => _client.delete(_uri('/api/items/$id'), headers: _headers()));
   }
 
   /// 使った分だけ減らす。使い切って削除された場合は null。
   Future<Item?> consumeItem(String id, double amount) async {
     final body = await _send(() => _client.post(_uri('/api/items/$id/consume'),
-        headers: _jsonHeaders, body: jsonEncode({'amount': amount})));
+        headers: _headers(json: true), body: jsonEncode({'amount': amount})));
     return body == null ? null : Item.fromJson(body as Map<String, dynamic>);
   }
 

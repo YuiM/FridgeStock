@@ -15,6 +15,8 @@ pub struct AppJson<T>(pub T);
 pub enum AppError {
     #[error("アイテムが見つかりません")]
     NotFound,
+    #[error("家族に参加していないか、参加が取り消されています")]
+    Unauthorized,
     #[error("{0}")]
     BadRequest(String),
     #[error("リクエストの形式が正しくありません: {}", .0.body_text())]
@@ -27,6 +29,7 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let status = match &self {
             AppError::NotFound => StatusCode::NOT_FOUND,
+            AppError::Unauthorized => StatusCode::UNAUTHORIZED,
             AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
             AppError::InvalidJson(rejection) => rejection.status(),
             AppError::Db(e) => {

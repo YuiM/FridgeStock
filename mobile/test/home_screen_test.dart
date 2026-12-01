@@ -5,6 +5,7 @@ import 'package:fridgestock/api/api_client.dart';
 import 'package:fridgestock/main.dart';
 import 'package:fridgestock/models/item.dart';
 import 'package:fridgestock/state/inventory_store.dart';
+import 'package:fridgestock/state/session_store.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,8 +15,38 @@ class FakeBackend {
   final items = <Map<String, dynamic>>[];
   int _seq = 0;
 
+  /// 有効なトークン（家族参加済みの端末）
+  final tokens = <String>{};
+  String inviteCode = 'ABCD-EFGH';
+  String householdName = 'テスト家';
+
   MockClient get client => MockClient((req) async {
         final path = req.url.path;
+        final body = req.body.isEmpty ? null : jsonDecode(req.body);
+        if (req.method == 'POST' && path == '/api/households') {
+          householdName = body['name'] as String;
+          return _json(_session(), 201);
+        }
+        if (req.method == 'POST' && path == '/api/households/join') {
+          final code = (body['invite_code'] as String).toUpperCase().replaceAll('-', '');
+          if (code != inviteCode.replaceAll('-', '')) {
+            return _json({'error': '招待コードが正しくありません'}, 400);
+          }
+          return _json(_session());
+        }
+        final auth = req.headers['authorization'];
+        if (auth == null || !tokens.contains(auth.replaceFirst('Bearer ', ''))) {
+          return _json({'error': '家族に参加していないか、参加が取り消されています'}, 401);
+        }
+        if (req.method == 'GET' && path == '/api/household') return _json(_household());
+        if (req.method == 'POST' && path == '/api/household/invite-code') {
+          inviteCode = 'WXYZ-2345';
+          return _json(_household());
+        }
+        if (req.method == 'DELETE' && path == '/api/session') {
+          tokens.remove(auth.replaceFirst('Bearer ', ''));
+          return http.Response('', 204);
+        }
         if (req.method == 'GET' && path == '/api/items') {
           final loc = req.url.queryParameters['location'];
           return _json(items.where((i) => loc == null || i['location'] == loc).toList());
@@ -43,6 +74,19 @@ class FakeBackend {
         return http.Response('not found', 404);
       });
 
+  Map<String, dynamic> _household() => {
+        'id': 'h1',
+        'name': householdName,
+        'invite_code': inviteCode,
+        'device_count': tokens.length,
+      };
+
+  Map<String, dynamic> _session() {
+    final token = 'token-${tokens.length + 1}';
+    tokens.add(token);
+    return {'household': _household(), 'token': token};
+  }
+
   void seed(String name, {String location = 'fridge', num quantity = 1}) => items.add({
         'id': '${++_seq}',
         'name': name,
@@ -58,13 +102,37 @@ class FakeBackend {
       http.Response.bytes(utf8.encode(jsonEncode(body)), status);
 }
 
-Future<FakeBackend> pumpApp(WidgetTester tester, [void Function(FakeBackend)? setup]) async {
+class MemoryTokenStorage implements TokenStorage {
+  MemoryTokenStorage([this.token]);
+  String? token;
+  @override
+  Future<String?> read() async => token;
+  @override
+  Future<void> write(String t) async => token = t;
+  @override
+  Future<void> clear() async => token = null;
+}
+
+/// [signedIn] が true なら、家族参加済みの端末として起動する
+Future<(FakeBackend, MemoryTokenStorage)> pumpApp(
+  WidgetTester tester, {
+  void Function(FakeBackend)? setup,
+  bool signedIn = true,
+}) async {
   final backend = FakeBackend();
   setup?.call(backend);
-  final store = InventoryStore(ApiClient(baseUrl: 'http://test', client: backend.client));
-  await tester.pumpWidget(FridgeStockApp(store: store));
+  final storage = MemoryTokenStorage();
+  if (signedIn) {
+    backend.tokens.add('existing');
+    storage.token = 'existing';
+  }
+  final api = ApiClient(baseUrl: 'http://test', client: backend.client);
+  final session = SessionStore(api, storage);
+  final inventory = InventoryStore(api, onUnauthorized: session.signOutLocally);
+  await session.init();
+  await tester.pumpWidget(FridgeStockApp(session: session, inventory: inventory));
   await tester.pumpAndSettle();
-  return backend;
+  return (backend, storage);
 }
 
 void main() {
@@ -74,7 +142,7 @@ void main() {
   });
 
   testWidgets('場所で絞り込める', (tester) async {
-    await pumpApp(tester, (b) {
+    await pumpApp(tester, setup: (b) {
       b.seed('牛乳');
       b.seed('アイス', location: StorageLocation.freezer.name);
     });
@@ -92,7 +160,7 @@ void main() {
     tester.view.physicalSize = const Size(1080, 3200);
     tester.view.devicePixelRatio = 2.0;
     addTearDown(tester.view.reset);
-    final backend = await pumpApp(tester);
+    final (backend, _) = await pumpApp(tester);
     await tester.tap(find.text('追加'));
     await tester.pumpAndSettle();
 
@@ -116,7 +184,7 @@ void main() {
   });
 
   testWidgets('「使った」で数量が減り、0 で消える', (tester) async {
-    await pumpApp(tester, (b) => b.seed('卵', quantity: 2));
+    await pumpApp(tester, setup: (b) => b.seed('卵', quantity: 2));
     expect(find.textContaining('2個'), findsOneWidget);
 
     await tester.tap(find.byTooltip('使った'));

@@ -51,3 +51,17 @@ export interface Summary {
   expiring_soon: number
   by_location: { location: StorageLocation; count: number }[]
 }
+
+export interface Household {
+  id: string
+  name: string
+  /** XXXX-XXXX */
+  invite_code: string
+  device_count: number
+}
+
+/** 家族の作成・参加の結果 */
+export interface HouseholdSession {
+  household: Household
+  token: string
+}

@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
+import { setToken } from './api'
 import type { Item } from './types'
 
 /** fetch をメモリ上の簡易 backend に差し替える */
@@ -23,10 +24,39 @@ function installFakeBackend(seed: Partial<Item>[] = []) {
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
+  const tokens = new Set<string>(['existing'])
+  const household = { id: 'h1', name: 'テスト家', invite_code: 'ABCD-EFGH', device_count: 1 }
+  const session = () => {
+    const token = `token-${tokens.size + 1}`
+    tokens.add(token)
+    return { household: { ...household, device_count: tokens.size }, token }
+  }
+
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
     const method = init?.method ?? 'GET'
     const body = init?.body ? JSON.parse(String(init.body)) : undefined
+    if (method === 'POST' && url.pathname === '/api/households') {
+      household.name = body.name
+      return json(session(), 201)
+    }
+    if (method === 'POST' && url.pathname === '/api/households/join') {
+      if (body.invite_code.replace('-', '').toUpperCase() !== household.invite_code.replace('-', ''))
+        return json({ error: '招待コードが正しくありません' }, 400)
+      return json(session())
+    }
+    const auth = (init?.headers as Record<string, string> | undefined)?.authorization
+    const token = auth?.replace('Bearer ', '')
+    if (!token || !tokens.has(token)) return json({ error: '家族に参加していないか、参加が取り消されています' }, 401)
+    if (method === 'GET' && url.pathname === '/api/household') return json({ ...household, device_count: tokens.size })
+    if (method === 'POST' && url.pathname === '/api/household/invite-code') {
+      household.invite_code = 'WXYZ-2345'
+      return json({ ...household, device_count: tokens.size })
+    }
+    if (method === 'DELETE' && url.pathname === '/api/session') {
+      tokens.delete(token)
+      return new Response(null, { status: 204 })
+    }
     if (method === 'GET' && url.pathname === '/api/items') {
       const loc = url.searchParams.get('location')
       const q = url.searchParams.get('q')
@@ -62,12 +92,14 @@ function installFakeBackend(seed: Partial<Item>[] = []) {
     return json({ error: 'not found' }, 404)
   })
   vi.stubGlobal('fetch', fetchMock)
-  return { items, fetchMock }
+  return { items, fetchMock, tokens, household }
 }
 
 beforeEach(() => {
   vi.unstubAllGlobals()
   vi.spyOn(window, 'confirm').mockReturnValue(true)
+  // 既定は「家族に参加済みのブラウザ」
+  setToken('existing')
 })
 
 describe('App', () => {
@@ -149,5 +181,74 @@ describe('App', () => {
     render(<App />)
     expect(await screen.findByRole('alert')).toHaveTextContent('サーバーに接続できません')
     expect(screen.getByRole('button', { name: '再読み込み' })).toBeInTheDocument()
+  })
+
+  it('家族名を見出しに表示する', async () => {
+    installFakeBackend()
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: /テスト家/ })).toBeInTheDocument()
+  })
+})
+
+describe('家族', () => {
+  it('未参加なら最初の画面。家族を作ると在庫画面になる', async () => {
+    const backend = installFakeBackend()
+    setToken(null)
+    const user = userEvent.setup()
+    render(<App />)
+
+    const create = screen.getByRole('button', { name: '家族を作る' })
+    await user.click(create)
+    expect(screen.getByRole('alert')).toHaveTextContent('家族の名前を入力してください')
+
+    await user.type(screen.getByLabelText('家族の名前'), '森家')
+    await user.click(create)
+    expect(await screen.findByRole('heading', { name: /森家/ })).toBeInTheDocument()
+    expect(await screen.findByText(/まだ食材がありません/)).toBeInTheDocument()
+    expect(localStorage.getItem('fridgestock.household_token')).toBe('token-2')
+    expect(backend.tokens.has('token-2')).toBe(true)
+  })
+
+  it('招待コードで参加。間違ったコードはエラー', async () => {
+    installFakeBackend([{ name: '卵' }])
+    setToken(null)
+    const user = userEvent.setup()
+    render(<App />)
+
+    const input = screen.getByLabelText('招待コード')
+    await user.type(input, 'zzzz-zzzz')
+    expect(input).toHaveValue('ZZZZ-ZZZZ')
+    await user.click(screen.getByRole('button', { name: '参加する' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('招待コードが正しくありません')
+
+    await user.clear(input)
+    await user.type(input, 'abcd-efgh')
+    await user.click(screen.getByRole('button', { name: '参加する' }))
+    expect(await screen.findByText('卵')).toBeInTheDocument()
+  })
+
+  it('家族ダイアログで招待コードを作り直し、抜けると最初の画面に戻る', async () => {
+    const backend = installFakeBackend()
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: '家族・招待コード' }))
+
+    const dialog = await screen.findByRole('dialog', { name: '家族' })
+    expect(await within(dialog).findByLabelText('招待コード')).toHaveTextContent('ABCD-EFGH')
+
+    await user.click(within(dialog).getByRole('button', { name: '招待コードを作り直す' }))
+    await waitFor(() => expect(within(dialog).getByLabelText('招待コード')).toHaveTextContent('WXYZ-2345'))
+
+    await user.click(within(dialog).getByRole('button', { name: 'このブラウザで家族から抜ける' }))
+    expect(await screen.findByRole('button', { name: '家族を作る' })).toBeInTheDocument()
+    expect(backend.tokens.has('existing')).toBe(false)
+    expect(localStorage.getItem('fridgestock.household_token')).toBeNull()
+  })
+
+  it('参加が取り消されていたら（401）最初の画面に戻る', async () => {
+    const backend = installFakeBackend()
+    backend.tokens.clear()
+    render(<App />)
+    expect(await screen.findByRole('button', { name: '家族を作る' })).toBeInTheDocument()
   })
 })

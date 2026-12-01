@@ -19,6 +19,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(8080);
 
     let pool = fridgestock_backend::connect(&database_url, 5).await?;
+    fridgestock_backend::household::log_legacy_household(&pool).await;
     let app = fridgestock_backend::app(pool);
 
     // 0.0.0.0 で待ち受け、同じ LAN の実機からもアクセスできるようにする

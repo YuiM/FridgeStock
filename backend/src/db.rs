@@ -29,9 +29,9 @@ fn validate_quantity(q: f64) -> AppResult<f64> {
     Ok(q)
 }
 
-pub async fn list_items(pool: &SqlitePool, query: &ListQuery) -> AppResult<Vec<Item>> {
+pub async fn list_items(pool: &SqlitePool, hh: &str, query: &ListQuery) -> AppResult<Vec<Item>> {
     let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(SELECT_ITEMS);
-    qb.push(" WHERE 1=1");
+    qb.push(" WHERE household_id = ").push_bind(hh.to_string());
     if let Some(loc) = query.location {
         qb.push(" AND location = ").push_bind(loc);
     }
@@ -49,24 +49,27 @@ pub async fn list_items(pool: &SqlitePool, query: &ListQuery) -> AppResult<Vec<I
     Ok(qb.build_query_as::<Item>().fetch_all(pool).await?)
 }
 
-pub async fn get_item(pool: &SqlitePool, id: &str) -> AppResult<Item> {
-    sqlx::query_as::<_, Item>(&format!("{SELECT_ITEMS} WHERE id = ?"))
+pub async fn get_item(pool: &SqlitePool, hh: &str, id: &str) -> AppResult<Item> {
+    // 他の家族のアイテムは「存在しない」扱いにする
+    sqlx::query_as::<_, Item>(&format!("{SELECT_ITEMS} WHERE id = ? AND household_id = ?"))
         .bind(id)
+        .bind(hh)
         .fetch_optional(pool)
         .await?
         .ok_or(AppError::NotFound)
 }
 
-pub async fn create_item(pool: &SqlitePool, input: CreateItem) -> AppResult<Item> {
+pub async fn create_item(pool: &SqlitePool, hh: &str, input: CreateItem) -> AppResult<Item> {
     let name = validate_name(&input.name)?;
     let quantity = validate_quantity(input.quantity)?;
     let id = Uuid::new_v4().to_string();
     let now = Utc::now();
     sqlx::query(
-        "INSERT INTO items (id, name, category, quantity, unit, location, expiry_date, note, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO items (id, household_id, name, category, quantity, unit, location, expiry_date, note, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
+    .bind(hh)
     .bind(name)
     .bind(input.category.trim())
     .bind(quantity)
@@ -78,11 +81,11 @@ pub async fn create_item(pool: &SqlitePool, input: CreateItem) -> AppResult<Item
     .bind(now)
     .execute(pool)
     .await?;
-    get_item(pool, &id).await
+    get_item(pool, hh, &id).await
 }
 
-pub async fn update_item(pool: &SqlitePool, id: &str, input: UpdateItem) -> AppResult<Item> {
-    let mut item = get_item(pool, id).await?;
+pub async fn update_item(pool: &SqlitePool, hh: &str, id: &str, input: UpdateItem) -> AppResult<Item> {
+    let mut item = get_item(pool, hh, id).await?;
     if let Some(name) = input.name {
         item.name = validate_name(&name)?;
     }
@@ -105,28 +108,29 @@ pub async fn update_item(pool: &SqlitePool, id: &str, input: UpdateItem) -> AppR
         item.note = note;
     }
     save(pool, &item).await?;
-    get_item(pool, id).await
+    get_item(pool, hh, id).await
 }
 
 /// 数量を減らす。0 以下になったら削除して `None` を返す。
-pub async fn consume_item(pool: &SqlitePool, id: &str, amount: f64) -> AppResult<Option<Item>> {
+pub async fn consume_item(pool: &SqlitePool, hh: &str, id: &str, amount: f64) -> AppResult<Option<Item>> {
     if !amount.is_finite() || amount <= 0.0 {
         return Err(AppError::BadRequest("使用量は0より大きい数値にしてください".into()));
     }
-    let mut item = get_item(pool, id).await?;
+    let mut item = get_item(pool, hh, id).await?;
     let remaining = item.quantity - amount;
     if remaining <= 1e-9 {
-        delete_item(pool, id).await?;
+        delete_item(pool, hh, id).await?;
         return Ok(None);
     }
     item.quantity = remaining;
     save(pool, &item).await?;
-    Ok(Some(get_item(pool, id).await?))
+    Ok(Some(get_item(pool, hh, id).await?))
 }
 
-pub async fn delete_item(pool: &SqlitePool, id: &str) -> AppResult<()> {
-    let result = sqlx::query("DELETE FROM items WHERE id = ?")
+pub async fn delete_item(pool: &SqlitePool, hh: &str, id: &str) -> AppResult<()> {
+    let result = sqlx::query("DELETE FROM items WHERE id = ? AND household_id = ?")
         .bind(id)
+        .bind(hh)
         .execute(pool)
         .await?;
     if result.rows_affected() == 0 {
@@ -135,27 +139,31 @@ pub async fn delete_item(pool: &SqlitePool, id: &str) -> AppResult<()> {
     Ok(())
 }
 
-pub async fn summary(pool: &SqlitePool, soon_days: i64) -> AppResult<Summary> {
+pub async fn summary(pool: &SqlitePool, hh: &str, soon_days: i64) -> AppResult<Summary> {
     let today = today();
     let soon = today + Duration::days(soon_days);
-    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM items")
+    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM items WHERE household_id = ?")
+        .bind(hh)
         .fetch_one(pool)
         .await?;
     let expired: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM items WHERE expiry_date IS NOT NULL AND expiry_date < ?")
+        sqlx::query_scalar("SELECT COUNT(*) FROM items WHERE household_id = ? AND expiry_date IS NOT NULL AND expiry_date < ?")
+            .bind(hh)
             .bind(today)
             .fetch_one(pool)
             .await?;
     let expiring_soon: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM items WHERE expiry_date IS NOT NULL AND expiry_date >= ? AND expiry_date <= ?",
+        "SELECT COUNT(*) FROM items WHERE household_id = ? AND expiry_date IS NOT NULL AND expiry_date >= ? AND expiry_date <= ?",
     )
+    .bind(hh)
     .bind(today)
     .bind(soon)
     .fetch_one(pool)
     .await?;
     let by_location = sqlx::query_as::<_, LocationCount>(
-        "SELECT location, COUNT(*) AS count FROM items GROUP BY location ORDER BY location",
+        "SELECT location, COUNT(*) AS count FROM items WHERE household_id = ? GROUP BY location ORDER BY location",
     )
+    .bind(hh)
     .fetch_all(pool)
     .await?;
     Ok(Summary {

@@ -8,7 +8,19 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+thread_local! {
+    static TOKEN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 家族を1つ作り、以降の `send` はその家族として送る
 async fn test_app() -> Router {
+    let app = bare_app().await;
+    let token = new_household(&app, "テスト家").await;
+    TOKEN.with(|t| *t.borrow_mut() = Some(token));
+    app
+}
+
+async fn bare_app() -> Router {
     // インメモリ DB は接続ごとに別物になるので接続数は 1
     let pool = fridgestock_backend::connect("sqlite::memory:", 1)
         .await
@@ -16,8 +28,30 @@ async fn test_app() -> Router {
     fridgestock_backend::app(pool)
 }
 
+/// 家族を作ってトークンを返す
+async fn new_household(app: &Router, name: &str) -> String {
+    let (status, body) = send_as(app, None, Method::POST, "/api/households", Some(json!({ "name": name }))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    body["token"].as_str().unwrap().to_string()
+}
+
+/// 1つ目の家族のトークンで送る（既存テスト用）
 async fn send(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let token = TOKEN.with(|t| t.borrow().clone());
+    send_as(app, token.as_deref(), method, uri, body).await
+}
+
+async fn send_as(
+    app: &Router,
+    token: Option<&str>,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
     let mut req = Request::builder().method(method).uri(uri);
+    if let Some(t) = token {
+        req = req.header("authorization", format!("Bearer {t}"));
+    }
     let body = match body {
         Some(v) => {
             req = req.header("content-type", "application/json");
@@ -190,4 +224,114 @@ async fn consume_decrements_then_deletes() {
 
     let (status, _) = send(&app, Method::GET, &format!("/api/items/{id}"), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn items_require_household_token() {
+    let app = bare_app().await;
+    let (status, body) = send_as(&app, None, Method::GET, "/api/items", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(body["error"].is_string());
+    let (status, _) = send_as(&app, Some("bogus"), Method::GET, "/api/summary", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // health は誰でも
+    let (status, _) = send_as(&app, None, Method::GET, "/health", None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn households_are_isolated() {
+    let app = bare_app().await;
+    let mori = new_household(&app, "森家").await;
+    let sato = new_household(&app, "佐藤家").await;
+
+    let (_, milk) = send_as(&app, Some(&mori), Method::POST, "/api/items", Some(json!({ "name": "牛乳" }))).await;
+    let milk_id = milk["id"].as_str().unwrap();
+
+    // 佐藤家からは見えないし、触れない
+    let (_, list) = send_as(&app, Some(&sato), Method::GET, "/api/items", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 0);
+    let (_, summary) = send_as(&app, Some(&sato), Method::GET, "/api/summary", None).await;
+    assert_eq!(summary["total"], 0);
+    for (method, uri, body) in [
+        (Method::GET, format!("/api/items/{milk_id}"), None),
+        (Method::PATCH, format!("/api/items/{milk_id}"), Some(json!({ "name": "乗っ取り" }))),
+        (Method::POST, format!("/api/items/{milk_id}/consume"), Some(json!({ "amount": 1 }))),
+        (Method::DELETE, format!("/api/items/{milk_id}"), None),
+    ] {
+        let (status, _) = send_as(&app, Some(&sato), method, &uri, body).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
+
+    // 森家には残っている
+    let (status, got) = send_as(&app, Some(&mori), Method::GET, &format!("/api/items/{milk_id}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(got["name"], "牛乳");
+}
+
+#[tokio::test]
+async fn join_with_invite_code_shares_inventory() {
+    let app = bare_app().await;
+    let (status, created) =
+        send_as(&app, None, Method::POST, "/api/households", Some(json!({ "name": "  森家 " }))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(created["household"]["name"], "森家");
+    assert_eq!(created["household"]["device_count"], 1);
+    let owner = created["token"].as_str().unwrap().to_string();
+    let code = created["household"]["invite_code"].as_str().unwrap().to_string();
+    assert_eq!(code.len(), 9, "XXXX-XXXX 形式: {code}");
+
+    send_as(&app, Some(&owner), Method::POST, "/api/items", Some(json!({ "name": "卵" }))).await;
+
+    // 小文字・ハイフンなしでも参加できる
+    let loose = code.replace('-', "").to_lowercase();
+    let (status, joined) =
+        send_as(&app, None, Method::POST, "/api/households/join", Some(json!({ "invite_code": loose }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(joined["household"]["id"], created["household"]["id"]);
+    assert_eq!(joined["household"]["device_count"], 2);
+    let member = joined["token"].as_str().unwrap().to_string();
+    assert_ne!(member, owner, "端末ごとに別のトークン");
+
+    let (_, list) = send_as(&app, Some(&member), Method::GET, "/api/items", None).await;
+    assert_eq!(list[0]["name"], "卵");
+
+    let (status, err) =
+        send_as(&app, None, Method::POST, "/api/households/join", Some(json!({ "invite_code": "ZZZZ-ZZZZ" }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(err["error"], "招待コードが正しくありません");
+
+    let (status, _) = send_as(&app, None, Method::POST, "/api/households", Some(json!({ "name": " " }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn regenerate_code_and_leave() {
+    let app = bare_app().await;
+    let (_, created) = send_as(&app, None, Method::POST, "/api/households", Some(json!({ "name": "森家" }))).await;
+    let owner = created["token"].as_str().unwrap().to_string();
+    let old_code = created["household"]["invite_code"].as_str().unwrap().to_string();
+
+    let (_, joined) =
+        send_as(&app, None, Method::POST, "/api/households/join", Some(json!({ "invite_code": old_code }))).await;
+    let member = joined["token"].as_str().unwrap().to_string();
+
+    // コードを作り直すと古いコードでは参加できない。参加済みの端末はそのまま
+    let (status, hh) = send_as(&app, Some(&owner), Method::POST, "/api/household/invite-code", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(hh["invite_code"], old_code);
+    let (status, _) =
+        send_as(&app, None, Method::POST, "/api/households/join", Some(json!({ "invite_code": old_code }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = send_as(&app, Some(&member), Method::GET, "/api/household", None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // 抜けた端末のトークンは使えなくなる。他の端末は影響なし
+    let (status, _) = send_as(&app, Some(&member), Method::DELETE, "/api/session", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send_as(&app, Some(&member), Method::GET, "/api/items", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, me) = send_as(&app, Some(&owner), Method::GET, "/api/household", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["device_count"], 1);
 }

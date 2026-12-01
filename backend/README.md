@@ -20,20 +20,46 @@ cargo run
 cargo test
 ```
 
+## 家族（招待コード方式）
+
+在庫は家族ごとに分かれています。個人アカウントやパスワードはありません。
+
+1. 誰かが `POST /api/households` で家族を作る → 招待コード（`XXXX-XXXX`）と、その端末用のトークンが返る
+2. 家族は `POST /api/households/join` に招待コードを送って参加 → その端末用のトークンが返る
+3. 在庫 API は `Authorization: Bearer <token>` を付けて呼ぶ。トークンのない／無効なリクエストは 401
+
+- トークンは端末ごとに別。DB には SHA-256 のハッシュだけ保存
+- 招待コードは作り直せる（古いコードでは参加できなくなる。参加済みの端末はそのまま）
+- 他の家族のアイテム ID を指定しても 404（存在を明かさない）
+- 招待コードの総当たり対策（回数制限）は未実装。公開運用の前に入れること
+
+### 既存データの移行
+
+家族機能より前のデータは、起動時の移行で家族「既存の在庫」にまとめられます。その招待コードは起動ログに出ます。
+
+```
+INFO 既存の在庫は家族「既存の在庫」にまとめてあります。招待コード XXXX-XXXX で参加できます
+```
+
 ## API
 
-エラーは常に `{"error": "メッセージ"}` 形式で返ります。
+エラーは常に `{"error": "メッセージ"}` 形式で返ります。🔒 は `Authorization: Bearer <token>` が必要です。
 
 | メソッド | パス | 説明 |
 |---|---|---|
 | GET | `/health` | 死活確認 |
-| GET | `/api/items` | 一覧（期限が近い順、期限なしは最後） |
-| POST | `/api/items` | 追加 → 201 |
-| GET | `/api/items/{id}` | 1件取得 |
-| PATCH | `/api/items/{id}` | 部分更新 |
-| DELETE | `/api/items/{id}` | 削除 → 204 |
-| POST | `/api/items/{id}/consume` | `{"amount": n}` だけ減らす。0 になったら削除して 204 |
-| GET | `/api/summary?soon_days=3` | 総数・期限切れ数・期限間近数・場所別件数 |
+| POST | `/api/households` | `{"name"}` で家族を作る → 201 `{household, token}` |
+| POST | `/api/households/join` | `{"invite_code"}` で参加 → `{household, token}` |
+| GET 🔒 | `/api/household` | 自分の家族（名前・招待コード・参加端末数） |
+| POST 🔒 | `/api/household/invite-code` | 招待コードを作り直す |
+| DELETE 🔒 | `/api/session` | この端末だけ家族から抜ける → 204 |
+| GET 🔒 | `/api/items` | 一覧（期限が近い順、期限なしは最後） |
+| POST 🔒 | `/api/items` | 追加 → 201 |
+| GET 🔒 | `/api/items/{id}` | 1件取得 |
+| PATCH 🔒 | `/api/items/{id}` | 部分更新 |
+| DELETE 🔒 | `/api/items/{id}` | 削除 → 204 |
+| POST 🔒 | `/api/items/{id}/consume` | `{"amount": n}` だけ減らす。0 になったら削除して 204 |
+| GET 🔒 | `/api/summary?soon_days=3` | 総数・期限切れ数・期限間近数・場所別件数 |
 
 ### 一覧のクエリ
 
