@@ -52,6 +52,27 @@ lib/
 └── widgets/item_tile.dart       # 一覧の1行
 ```
 
+## Android の準備（macOS・Android Studio なし）
+
+```bash
+brew install openjdk@21
+brew install --cask android-commandlinetools
+export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
+SDK=$HOME/Library/Android/sdk
+SM=/opt/homebrew/share/android-commandlinetools/cmdline-tools/latest/bin/sdkmanager
+$SM --sdk_root=$SDK --licenses     # 規約を読んで y で同意
+$SM --sdk_root=$SDK "platform-tools" "emulator" "platforms;android-36" "build-tools;37.0.0" \
+    "system-images;android-36;google_apis;arm64-v8a" "cmdline-tools;latest"
+flutter config --android-sdk $SDK --jdk-dir $JAVA_HOME
+
+# エミュレータ（Pixel 8 / Android 16）
+echo no | $SDK/cmdline-tools/latest/bin/avdmanager create avd -n FridgeStock_Pixel \
+    -k "system-images;android-36;google_apis;arm64-v8a" -d pixel_8
+$SDK/emulator/emulator -avd FridgeStock_Pixel
+```
+
+その後 `flutter run`（エミュレータからは `http://10.0.2.2:8080` で backend に接続）。
+
 ## 注意
 
 - **iCloud 同期フォルダでの iOS ビルド**: `Documents` が iCloud 同期下にあると、ビルド成果物に拡張属性が付いて codesign が失敗する（"resource fork, Finder information, or similar detritus not allowed"）。そのため `build/` は `~/Library/Caches/FridgeStock/mobile-build` へのシンボリックリンクにしてある。
