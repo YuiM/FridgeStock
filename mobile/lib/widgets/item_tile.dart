@@ -1,0 +1,94 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../models/item.dart';
+
+Color expiryColor(ExpiryStatus status, ColorScheme scheme) => switch (status) {
+      ExpiryStatus.expired => scheme.error,
+      ExpiryStatus.soon => Colors.orange.shade800,
+      ExpiryStatus.ok => scheme.primary,
+      ExpiryStatus.none => scheme.outline,
+    };
+
+class ItemTile extends StatelessWidget {
+  const ItemTile({
+    super.key,
+    required this.item,
+    required this.today,
+    required this.onTap,
+    required this.onConsume,
+  });
+
+  final Item item;
+  final DateTime today;
+  final VoidCallback onTap;
+  final VoidCallback onConsume;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final category = Category.of(item.category);
+    final status = item.status(today);
+    final color = expiryColor(status, scheme);
+
+    return ListTile(
+      onTap: onTap,
+      leading: CircleAvatar(
+        backgroundColor: scheme.surfaceContainerHighest,
+        child: Text(category.emoji, style: const TextStyle(fontSize: 20)),
+      ),
+      title: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Row(
+        children: [
+          Icon(item.location.icon, size: 14, color: scheme.outline),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              '${item.location.label} · ${item.quantityLabel}',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _ExpiryBadge(label: item.expiryLabel(today), color: color, status: status),
+          IconButton(
+            tooltip: '使った',
+            icon: const Icon(Icons.remove_circle_outline),
+            onPressed: onConsume,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ExpiryBadge extends StatelessWidget {
+  const _ExpiryBadge({required this.label, required this.color, required this.status});
+
+  final String label;
+  final Color color;
+  final ExpiryStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final filled = status == ExpiryStatus.expired || status == ExpiryStatus.soon;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: filled ? color.withValues(alpha: 0.12) : null,
+        border: Border.all(color: color.withValues(alpha: 0.6)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 12,
+          fontWeight: filled ? FontWeight.bold : FontWeight.normal,
+        ),
+      ),
+    );
+  }
+}

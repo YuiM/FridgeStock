@@ -1,0 +1,291 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../api/api_client.dart';
+import '../models/item.dart';
+import '../state/inventory_store.dart';
+import '../widgets/item_tile.dart';
+import 'item_form_screen.dart';
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key, required this.store});
+
+  final InventoryStore store;
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  InventoryStore get store => widget.store;
+  final _searchController = TextEditingController();
+  bool _searching = false;
+  Timer? _debounce;
+
+  @override
+  void initState() {
+    super.initState();
+    store.refresh();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onSearchChanged(String q) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), () => store.setQuery(q));
+  }
+
+  void _toggleSearch() {
+    setState(() => _searching = !_searching);
+    if (!_searching && _searchController.text.isNotEmpty) {
+      _searchController.clear();
+      store.setQuery('');
+    }
+  }
+
+  Future<void> _openForm([Item? item]) async {
+    final message = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => ItemFormScreen(store: store, item: item)),
+    );
+    if (message != null && mounted) _showSnack(message);
+  }
+
+  Future<void> _consume(Item item) async {
+    // 1 未満（0.5 本など）はまとめて使い切る
+    final amount = item.quantity < 1 ? item.quantity : 1.0;
+    try {
+      final result = await store.consume(item, amount);
+      _showSnack(result == null
+          ? '「${item.name}」を使い切りました'
+          : '「${item.name}」残り ${result.quantityLabel}');
+    } on ApiException catch (e) {
+      _showSnack(e.message);
+    }
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: _searching
+            ? TextField(
+                controller: _searchController,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  hintText: '名前で検索',
+                  border: InputBorder.none,
+                ),
+                onChanged: _onSearchChanged,
+              )
+            : const Text('冷蔵庫の在庫'),
+        actions: [
+          IconButton(
+            tooltip: _searching ? '検索を閉じる' : '検索',
+            icon: Icon(_searching ? Icons.close : Icons.search),
+            onPressed: _toggleSearch,
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _openForm(),
+        icon: const Icon(Icons.add),
+        label: const Text('追加'),
+      ),
+      body: ListenableBuilder(
+        listenable: store,
+        builder: (context, _) => RefreshIndicator(
+          onRefresh: store.refresh,
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverToBoxAdapter(child: _SummaryRow(summary: store.summary)),
+              SliverToBoxAdapter(
+                child: _LocationFilter(
+                  selected: store.locationFilter,
+                  onSelected: store.setLocationFilter,
+                ),
+              ),
+              if (store.loading && store.items.isEmpty)
+                const SliverToBoxAdapter(child: LinearProgressIndicator()),
+              ..._buildBody(context),
+              const SliverToBoxAdapter(child: SizedBox(height: 88)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildBody(BuildContext context) {
+    if (store.error != null) {
+      return [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: _Message(
+            icon: Icons.cloud_off,
+            text: store.error!,
+            action: FilledButton.tonal(
+              onPressed: store.refresh,
+              child: const Text('再読み込み'),
+            ),
+          ),
+        ),
+      ];
+    }
+    if (!store.loading && store.items.isEmpty) {
+      final filtered = store.locationFilter != null || store.query.isNotEmpty;
+      return [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: _Message(
+            icon: Icons.kitchen_outlined,
+            text: filtered ? '条件に合う食材はありません' : 'まだ食材がありません\n右下の「追加」から登録しましょう',
+          ),
+        ),
+      ];
+    }
+    final today = DateTime.now();
+    return [
+      SliverList.separated(
+        itemCount: store.items.length,
+        separatorBuilder: (_, _) => const Divider(height: 1, indent: 72),
+        itemBuilder: (context, i) {
+          final item = store.items[i];
+          return ItemTile(
+            key: ValueKey(item.id),
+            item: item,
+            today: today,
+            onTap: () => _openForm(item),
+            onConsume: () => _consume(item),
+          );
+        },
+      ),
+    ];
+  }
+}
+
+class _SummaryRow extends StatelessWidget {
+  const _SummaryRow({required this.summary});
+
+  final InventorySummary? summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final s = summary;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Row(
+        children: [
+          _SummaryCard(label: '在庫', value: s?.total, color: scheme.primary),
+          const SizedBox(width: 8),
+          _SummaryCard(label: '3日以内', value: s?.expiringSoon, color: Colors.orange.shade800),
+          const SizedBox(width: 8),
+          _SummaryCard(label: '期限切れ', value: s?.expired, color: scheme.error),
+        ],
+      ),
+    );
+  }
+}
+
+class _SummaryCard extends StatelessWidget {
+  const _SummaryCard({required this.label, required this.value, required this.color});
+
+  final String label;
+  final int? value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(
+            children: [
+              Text(
+                value?.toString() ?? '–',
+                style: Theme.of(context)
+                    .textTheme
+                    .headlineSmall
+                    ?.copyWith(color: color, fontWeight: FontWeight.bold),
+              ),
+              Text(label, style: Theme.of(context).textTheme.labelMedium),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LocationFilter extends StatelessWidget {
+  const _LocationFilter({required this.selected, required this.onSelected});
+
+  final StorageLocation? selected;
+  final ValueChanged<StorageLocation?> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final options = <StorageLocation?>[null, ...StorageLocation.values];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        children: [
+          for (final loc in options)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChoiceChip(
+                avatar: loc == null ? null : Icon(loc.icon, size: 18),
+                label: Text(loc?.label ?? 'すべて'),
+                selected: selected == loc,
+                onSelected: (_) => onSelected(loc),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Message extends StatelessWidget {
+  const _Message({required this.icon, required this.text, this.action});
+
+  final IconData icon;
+  final String text;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 56, color: scheme.outline),
+            const SizedBox(height: 12),
+            Text(text, textAlign: TextAlign.center),
+            if (action != null) ...[const SizedBox(height: 16), action!],
+          ],
+        ),
+      ),
+    );
+  }
+}
