@@ -335,3 +335,68 @@ async fn regenerate_code_and_leave() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(me["device_count"], 1);
 }
+
+/// 接続元 IP を指定して招待コードで参加を試す
+async fn join_from(app: &Router, ip: [u8; 4], code: &str) -> (StatusCode, Option<String>, Value) {
+    use axum::extract::ConnectInfo;
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/households/join")
+        .header("content-type", "application/json")
+        .extension(ConnectInfo(std::net::SocketAddr::from((ip, 50000))))
+        .body(Body::from(json!({ "invite_code": code }).to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let retry = res
+        .headers()
+        .get("retry-after")
+        .map(|v| v.to_str().unwrap().to_string());
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, retry, serde_json::from_slice(&bytes).unwrap())
+}
+
+#[tokio::test]
+async fn invite_code_brute_force_is_rate_limited_per_ip() {
+    let app = bare_app().await;
+    let (_, created) = send_as(&app, None, Method::POST, "/api/households", Some(json!({ "name": "森家" }))).await;
+    let code = created["household"]["invite_code"].as_str().unwrap().to_string();
+    let attacker = [203, 0, 113, 7];
+
+    // 既定は 15 分で 5 回まで間違えられる
+    for i in 0..5 {
+        let (status, _, body) = join_from(&app, attacker, &format!("ZZZZ-ZZZ{i}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{i} 回目");
+        assert_eq!(body["error"], "招待コードが正しくありません");
+    }
+
+    // 6 回目以降は、正しいコードでも 429
+    let (status, retry, body) = join_from(&app, attacker, &code).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let retry: u64 = retry.expect("Retry-After ヘッダー").parse().unwrap();
+    assert!(retry > 0 && retry <= 15 * 60, "{retry}");
+    assert!(body["error"].as_str().unwrap().contains("分ほど待って"), "{body}");
+
+    // 別の IP の家族は普通に参加できる
+    let (status, _, joined) = join_from(&app, [198, 51, 100, 1], &code).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(joined["token"].is_string());
+}
+
+#[tokio::test]
+async fn successful_join_resets_ip_failures() {
+    let app = bare_app().await;
+    let (_, created) = send_as(&app, None, Method::POST, "/api/households", Some(json!({ "name": "森家" }))).await;
+    let code = created["household"]["invite_code"].as_str().unwrap().to_string();
+    let home = [192, 168, 1, 10];
+
+    // 打ち間違い 4 回 → 正しく参加 → また 4 回間違えてもまだ大丈夫
+    for _ in 0..4 {
+        assert_eq!(join_from(&app, home, "ZZZZ-ZZZZ").await.0, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(join_from(&app, home, &code).await.0, StatusCode::OK);
+    for _ in 0..4 {
+        assert_eq!(join_from(&app, home, "ZZZZ-ZZZZ").await.0, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(join_from(&app, home, &code).await.0, StatusCode::OK);
+}

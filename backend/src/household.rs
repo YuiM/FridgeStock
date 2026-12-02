@@ -134,7 +134,7 @@ pub async fn join(pool: &SqlitePool, input: JoinHousehold) -> AppResult<Session>
         .bind(&code)
         .fetch_optional(pool)
         .await?;
-    let id = id.ok_or_else(|| AppError::BadRequest("招待コードが正しくありません".into()))?;
+    let id = id.ok_or(AppError::InvalidInviteCode)?;
     issue_session(pool, &id).await
 }
 

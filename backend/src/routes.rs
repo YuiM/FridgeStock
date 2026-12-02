@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::db;
-use crate::error::{AppJson, AppResult};
+use crate::error::{AppError, AppJson, AppResult};
 use crate::household::{self, CreateHousehold, CurrentHousehold, Household, JoinHousehold, Session};
 use crate::models::{ConsumeItem, CreateItem, Item, ListQuery, Summary, UpdateItem};
 use crate::AppState;
@@ -115,11 +115,47 @@ async fn create_household(
 }
 
 /// 招待コードで家族に参加する
+/// 接続元 IP。プロキシの X-Forwarded-For は偽装できるので信用しない（直接つながった相手の IP）
+pub struct ClientIp(pub std::net::IpAddr);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for ClientIp {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let ip = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|c| c.0.ip())
+            // 接続情報がない（テストなど）ときは全員まとめて 1 つの IP として数える
+            .unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
+        Ok(ClientIp(ip))
+    }
+}
+
+/// 招待コードで家族に参加する。間違いが続くと一定時間 429
 async fn join_household(
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
     AppJson(input): AppJson<JoinHousehold>,
 ) -> AppResult<Json<Session>> {
-    Ok(Json(household::join(&state.pool, input).await?))
+    if let Err(retry) = state.join_limiter.check(ip) {
+        tracing::warn!(%ip, "招待コードの試行が多すぎるため拒否");
+        return Err(AppError::TooManyAttempts { retry_after_secs: retry.0 });
+    }
+    match household::join(&state.pool, input).await {
+        Ok(session) => {
+            state.join_limiter.record_success(ip);
+            Ok(Json(session))
+        }
+        Err(AppError::InvalidInviteCode) => {
+            state.join_limiter.record_failure(ip);
+            Err(AppError::InvalidInviteCode)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 async fn get_household(

@@ -17,6 +17,10 @@ pub enum AppError {
     NotFound,
     #[error("家族に参加していないか、参加が取り消されています")]
     Unauthorized,
+    #[error("招待コードが正しくありません")]
+    InvalidInviteCode,
+    #[error("招待コードの入力を間違えた回数が多すぎます。{}分ほど待ってからもう一度お試しください", .retry_after_secs.div_ceil(60))]
+    TooManyAttempts { retry_after_secs: u64 },
     #[error("{0}")]
     BadRequest(String),
     #[error("リクエストの形式が正しくありません: {}", .0.body_text())]
@@ -30,6 +34,8 @@ impl IntoResponse for AppError {
         let status = match &self {
             AppError::NotFound => StatusCode::NOT_FOUND,
             AppError::Unauthorized => StatusCode::UNAUTHORIZED,
+            AppError::InvalidInviteCode => StatusCode::BAD_REQUEST,
+            AppError::TooManyAttempts { .. } => StatusCode::TOO_MANY_REQUESTS,
             AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
             AppError::InvalidJson(rejection) => rejection.status(),
             AppError::Db(e) => {
@@ -41,7 +47,14 @@ impl IntoResponse for AppError {
             AppError::Db(_) => "サーバー内部エラー".to_string(),
             other => other.to_string(),
         };
-        (status, Json(json!({ "error": message }))).into_response()
+        let mut response = (status, Json(json!({ "error": message }))).into_response();
+        if let AppError::TooManyAttempts { retry_after_secs } = self {
+            response.headers_mut().insert(
+                axum::http::header::RETRY_AFTER,
+                axum::http::HeaderValue::from(retry_after_secs),
+            );
+        }
+        response
     }
 }
 
