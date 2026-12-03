@@ -13,6 +13,28 @@ cargo run
 | `DATABASE_URL` | `sqlite://fridgestock.db` | SQLite ファイル（なければ作成） |
 | `PORT` | `8080` | 待ち受けポート（`0.0.0.0` で待ち受け） |
 | `RUST_LOG` | `fridgestock_backend=debug,tower_http=info` | ログレベル |
+| `BIND_ADDR` | `0.0.0.0` | 待ち受けアドレス。リバースプロキシの後ろに置くなら `127.0.0.1` |
+| `CORS_ALLOWED_ORIGINS` | なし（全オリジン許可） | ブラウザから呼べるオリジンをカンマ区切りで列挙（例: `https://app.example.com`） |
+| `APP_ENV` | なし | `production` にすると `CORS_ALLOWED_ORIGINS`（https のみ）の指定が必須になり、なければ起動しない |
+
+## 本番で動かすとき（CORS / https）
+
+backend 自体は http で待ち受けます。本番では https を終端するリバースプロキシ（Caddy・nginx・ロードバランサーなど）の後ろに置き、外からは https だけで受けてください。
+
+```bash
+APP_ENV=production \
+CORS_ALLOWED_ORIGINS=https://admin.example.com \
+BIND_ADDR=127.0.0.1 \
+DATABASE_URL=sqlite:///var/lib/fridgestock/fridgestock.db \
+./fridgestock-backend
+```
+
+- **CORS**: 開発では Vite（`:5173`）や Flutter Web のポートが変わっても動くよう全オリジン許可。本番では Web 管理画面（と Flutter Web を出すならそのオリジン）だけを `CORS_ALLOWED_ORIGINS` に列挙する。許可するのは `GET/POST/PATCH/DELETE` と `Authorization`・`Content-Type` ヘッダー、`Retry-After` を読めるようにする。認証は Cookie ではなく Bearer トークンなので credentials は許可しない
+- **https**: トークンを平文で流さないため、本番の接続先は必ず https にする
+  - Web: `VITE_API_BASE_URL=https://api.example.com npm run build`
+  - アプリ: `flutter build ... --dart-define=API_BASE_URL=https://api.example.com`
+  - Android の release ビルドは平文通信を禁止済み（debug/profile だけ許可）。iOS/macOS の `NSAllowsLocalNetworking` はローカルネットワーク（localhost・`.local`・IP 直指定）だけを許す設定で、インターネット上の http は元々通らない
+- **回数制限の IP**: リバースプロキシの後ろでは接続元がすべてプロキシの IP になるため、招待コードの回数制限が全員まとめての扱いになる（実 IP の取り出しは未対応）
 
 ## テスト
 
@@ -31,6 +53,7 @@ cargo test
 - トークンは端末ごとに別。DB には SHA-256 のハッシュだけ保存
 - 招待コードは作り直せる（古いコードでは参加できなくなる。参加済みの端末はそのまま）
 - 他の家族のアイテム ID を指定しても 404（存在を明かさない）
+- 家族の削除（`DELETE /api/household`）は参加している端末なら誰でもできる。在庫・全端末のトークン・招待コードがまとめて消える。参加端末が 0 台の家族は、招待コードで参加してから削除する
 - 招待コードの総当たり対策として、参加 API（`/api/households/join`）の失敗回数を制限
   - 同じ接続元 IP: 15 分で 5 回間違えると、その IP は最大 15 分 `429 Too Many Requests`（`Retry-After` ヘッダー付き。正しいコードでも拒否）
   - 全体: 15 分で合計 200 回の失敗があると、全員の参加を一時停止（IP を変えながらの攻撃対策）
@@ -58,6 +81,7 @@ INFO 既存の在庫は家族「既存の在庫」にまとめてあります。
 | GET 🔒 | `/api/household` | 自分の家族（名前・招待コード・参加端末数） |
 | POST 🔒 | `/api/household/invite-code` | 招待コードを作り直す |
 | DELETE 🔒 | `/api/session` | この端末だけ家族から抜ける → 204 |
+| DELETE 🔒 | `/api/household` | 家族ごと削除 → 204。在庫と全端末の参加も消える（元に戻せない） |
 | GET 🔒 | `/api/items` | 一覧（期限が近い順、期限なしは最後） |
 | POST 🔒 | `/api/items` | 追加 → 201 |
 | GET 🔒 | `/api/items/{id}` | 1件取得 |

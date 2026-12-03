@@ -1,4 +1,6 @@
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+
+use fridgestock_backend::CorsPolicy;
 
 use tracing_subscriber::EnvFilter;
 
@@ -18,12 +20,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|p| p.parse().ok())
         .unwrap_or(8080);
 
+    // 本番では設定漏れで全オリジン許可のまま動かないよう、起動時に止める
+    let production = std::env::var("APP_ENV").is_ok_and(|v| v == "production");
+    let cors = CorsPolicy::from_config(std::env::var("CORS_ALLOWED_ORIGINS").ok().as_deref(), production)?;
+    match &cors {
+        CorsPolicy::AllowAny => tracing::warn!("CORS: 全オリジンを許可しています（開発用）。本番では CORS_ALLOWED_ORIGINS を設定してください"),
+        CorsPolicy::Origins(list) => tracing::info!(?list, "CORS: 許可するオリジン"),
+    }
+    // 既定は 0.0.0.0（同じ LAN の実機から使う開発用）。本番で https 終端のリバースプロキシの後ろに置くなら 127.0.0.1 に
+    let bind: IpAddr = match std::env::var("BIND_ADDR") {
+        Ok(v) => v.parse().map_err(|e| format!("BIND_ADDR「{v}」が不正です: {e}"))?,
+        Err(_) => IpAddr::from([0, 0, 0, 0]),
+    };
+
     let pool = fridgestock_backend::connect(&database_url, 5).await?;
     fridgestock_backend::household::log_legacy_household(&pool).await;
-    let app = fridgestock_backend::app(pool);
+    let app = fridgestock_backend::app_with_config(pool, Default::default(), &cors);
 
-    // 0.0.0.0 で待ち受け、同じ LAN の実機からもアクセスできるようにする
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let addr = SocketAddr::new(bind, port);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("listening on http://{addr}");
     // 招待コードの回数制限で接続元 IP を使う

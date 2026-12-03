@@ -28,6 +28,12 @@ npm run dev        # http://localhost:5173
 VITE_API_BASE_URL=http://192.168.1.10:8080 npm run dev
 ```
 
+本番ビルドでは https の接続先を指定し、backend 側の `CORS_ALLOWED_ORIGINS` にこの画面のオリジンを入れてください（`../backend/README.md` の「本番で動かすとき」）。
+
+```bash
+VITE_API_BASE_URL=https://api.example.com npm run build
+```
+
 ## チェック
 
 ```bash

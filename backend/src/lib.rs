@@ -1,3 +1,4 @@
+pub mod cors;
 pub mod db;
 pub mod error;
 pub mod household;
@@ -10,7 +11,9 @@ use std::sync::Arc;
 
 use axum::Router;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
-use tower_http::{cors::CorsLayer, trace::TraceLayer};
+use tower_http::trace::TraceLayer;
+
+pub use cors::CorsPolicy;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -32,18 +35,23 @@ pub async fn connect(database_url: &str, max_connections: u32) -> Result<SqliteP
     Ok(pool)
 }
 
+/// 開発・テスト用: 全オリジン許可
 pub fn app(pool: SqlitePool) -> Router {
-    app_with_limits(pool, rate_limit::Limits::default())
+    app_with_config(pool, rate_limit::Limits::default(), &CorsPolicy::AllowAny)
 }
 
 pub fn app_with_limits(pool: SqlitePool, limits: rate_limit::Limits) -> Router {
+    app_with_config(pool, limits, &CorsPolicy::AllowAny)
+}
+
+pub fn app_with_config(pool: SqlitePool, limits: rate_limit::Limits, cors: &CorsPolicy) -> Router {
     let state = AppState {
         pool,
         join_limiter: Arc::new(rate_limit::JoinLimiter::new(limits)),
     };
     routes::router()
         .with_state(state)
-        // 開発用: React / Flutter Web から叩けるように全オリジン許可
-        .layer(CorsLayer::permissive())
+        // Web 管理画面・Flutter Web から叩けるオリジン（本番は CORS_ALLOWED_ORIGINS で限定）
+        .layer(cors.layer())
         .layer(TraceLayer::new_for_http())
 }

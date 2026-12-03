@@ -336,6 +336,47 @@ async fn regenerate_code_and_leave() {
     assert_eq!(me["device_count"], 1);
 }
 
+#[tokio::test]
+async fn delete_household_removes_items_and_all_devices() {
+    let app = bare_app().await;
+    let (_, created) = send_as(&app, None, Method::POST, "/api/households", Some(json!({ "name": "消す家" }))).await;
+    let owner = created["token"].as_str().unwrap().to_string();
+    let code = created["household"]["invite_code"].as_str().unwrap().to_string();
+    let (_, joined) =
+        send_as(&app, None, Method::POST, "/api/households/join", Some(json!({ "invite_code": code }))).await;
+    let member = joined["token"].as_str().unwrap().to_string();
+    let (status, _) =
+        send_as(&app, Some(&owner), Method::POST, "/api/items", Some(json!({ "name": "牛乳" }))).await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // 別の家族は巻き込まれない
+    let other = new_household(&app, "残る家").await;
+    send_as(&app, Some(&other), Method::POST, "/api/items", Some(json!({ "name": "卵" }))).await;
+
+    // トークンなしでは消せない
+    let (status, _) = send_as(&app, None, Method::DELETE, "/api/household", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // 参加している端末なら誰でも消せる
+    let (status, _) = send_as(&app, Some(&member), Method::DELETE, "/api/household", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    // 全端末のトークンが無効になり、招待コードでも参加できない
+    for t in [&owner, &member] {
+        let (status, _) = send_as(&app, Some(t), Method::GET, "/api/items", None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let (status, _) =
+        send_as(&app, None, Method::POST, "/api/households/join", Some(json!({ "invite_code": code }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = send_as(&app, Some(&owner), Method::DELETE, "/api/household", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, items) = send_as(&app, Some(&other), Method::GET, "/api/items", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(items.as_array().unwrap().len(), 1);
+}
+
 /// 接続元 IP を指定して招待コードで参加を試す
 async fn join_from(app: &Router, ip: [u8; 4], code: &str) -> (StatusCode, Option<String>, Value) {
     use axum::extract::ConnectInfo;
@@ -399,4 +440,37 @@ async fn successful_join_resets_ip_failures() {
         assert_eq!(join_from(&app, home, "ZZZZ-ZZZZ").await.0, StatusCode::BAD_REQUEST);
     }
     assert_eq!(join_from(&app, home, &code).await.0, StatusCode::OK);
+}
+
+/// CORS のプリフライトを送り、返ってきた Access-Control-Allow-Origin を返す
+async fn preflight(app: &Router, origin: &str) -> Option<String> {
+    let req = Request::builder()
+        .method(Method::OPTIONS)
+        .uri("/api/items")
+        .header("origin", origin)
+        .header("access-control-request-method", "DELETE")
+        .header("access-control-request-headers", "authorization")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    res.headers()
+        .get("access-control-allow-origin")
+        .map(|v| v.to_str().unwrap().to_string())
+}
+
+#[tokio::test]
+async fn cors_allows_only_listed_origins_in_production_config() {
+    let pool = fridgestock_backend::connect("sqlite::memory:", 1).await.unwrap();
+    let cors = fridgestock_backend::CorsPolicy::from_config(Some("https://app.example.com"), true).unwrap();
+    let app = fridgestock_backend::app_with_config(pool, Default::default(), &cors);
+
+    assert_eq!(preflight(&app, "https://app.example.com").await.as_deref(), Some("https://app.example.com"));
+    assert_eq!(preflight(&app, "https://evil.example.com").await, None);
+    assert_eq!(preflight(&app, "http://localhost:5173").await, None);
+}
+
+#[tokio::test]
+async fn cors_allows_any_origin_in_dev() {
+    let app = bare_app().await;
+    assert_eq!(preflight(&app, "http://localhost:5173").await.as_deref(), Some("*"));
 }

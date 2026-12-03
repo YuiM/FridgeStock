@@ -32,7 +32,11 @@ flutter run -d chrome       # ブラウザで確認
 flutter run --dart-define=API_BASE_URL=http://192.168.1.10:8080
 ```
 
-開発用に http 接続を許可しています（iOS・macOS: `NSAllowsLocalNetworking`、Android: `usesCleartextTraffic`）。本番では https にして外してください。
+開発用に http 接続を許可しています（iOS・macOS: `NSAllowsLocalNetworking` でローカルネットワークだけ、Android: debug/profile ビルドだけ `usesCleartextTraffic`）。release ビルドでは https の接続先を指定してください（Android の release は http に繋がりません）。
+
+```bash
+flutter build apk --release --dart-define=API_BASE_URL=https://api.example.com
+```
 
 ## macOS アプリ（デスクトップ）
 

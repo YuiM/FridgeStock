@@ -27,7 +27,7 @@ pub fn router() -> Router<AppState> {
         // 家族
         .route("/api/households", post(create_household))
         .route("/api/households/join", post(join_household))
-        .route("/api/household", get(get_household))
+        .route("/api/household", get(get_household).delete(delete_household))
         .route("/api/household/invite-code", post(regenerate_invite_code))
         .route("/api/session", axum::routing::delete(leave_household))
 }
@@ -178,5 +178,14 @@ async fn leave_household(
     hh: CurrentHousehold,
 ) -> AppResult<StatusCode> {
     household::leave(&state.pool, &hh).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// 家族ごと削除する（在庫・全端末の参加も消える）
+async fn delete_household(
+    State(state): State<AppState>,
+    hh: CurrentHousehold,
+) -> AppResult<StatusCode> {
+    household::delete(&state.pool, &hh.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

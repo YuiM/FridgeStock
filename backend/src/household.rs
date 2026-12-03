@@ -177,6 +177,27 @@ pub async fn leave(pool: &SqlitePool, current: &CurrentHousehold) -> AppResult<(
     Ok(())
 }
 
+/// 家族ごと削除する。在庫と、参加しているすべての端末のトークンも消える（元に戻せない）
+pub async fn delete(pool: &SqlitePool, id: &str) -> AppResult<()> {
+    let mut tx = pool.begin().await?;
+    // 外部キーの ON DELETE CASCADE に頼らず明示的に消す（古い DB の items は household_id が後付け）
+    sqlx::query("DELETE FROM items WHERE household_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM device_tokens WHERE household_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM households WHERE id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    tracing::info!(household_id = id, "家族を削除しました");
+    Ok(())
+}
+
 async fn issue_session(pool: &SqlitePool, household_id: &str) -> AppResult<Session> {
     let token = hex::encode(rand::random::<[u8; 32]>());
     sqlx::query("INSERT INTO device_tokens (token_hash, household_id, created_at) VALUES (?, ?, ?)")
