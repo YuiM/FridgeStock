@@ -14,6 +14,9 @@ void main() {
   runApp(FridgeStockApp(session: session, inventory: inventory));
 }
 
+/// 画面の中身の最大幅。スマホでは効かず、デスクトップの広いウィンドウでだけ効く
+const double maxContentWidth = 720;
+
 class FridgeStockApp extends StatelessWidget {
   const FridgeStockApp({super.key, required this.session, required this.inventory});
 
@@ -34,6 +37,16 @@ class FridgeStockApp extends StatelessWidget {
       locale: const Locale('ja'),
       supportedLocales: const [Locale('ja'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      // Mac などの広いウィンドウで一覧が横に伸びすぎないよう、中央寄せで幅を抑える
+      builder: (context, child) => ColoredBox(
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: maxContentWidth),
+            child: child,
+          ),
+        ),
+      ),
       home: ListenableBuilder(
         listenable: session,
         builder: (context, _) => switch (session.status) {

@@ -23,7 +23,7 @@ flutter run -d chrome       # ブラウザで確認
 
 | 実行環境 | 既定の接続先 |
 |---|---|
-| iOS シミュレータ / Web | `http://localhost:8080` |
+| iOS シミュレータ / Web / macOS | `http://localhost:8080` |
 | Android エミュレータ | `http://10.0.2.2:8080` |
 
 実機では PC の LAN 上の IP を指定してください。
@@ -32,7 +32,23 @@ flutter run -d chrome       # ブラウザで確認
 flutter run --dart-define=API_BASE_URL=http://192.168.1.10:8080
 ```
 
-開発用に http 接続を許可しています（iOS: `NSAllowsLocalNetworking`、Android: `usesCleartextTraffic`）。本番では https にして外してください。
+開発用に http 接続を許可しています（iOS・macOS: `NSAllowsLocalNetworking`、Android: `usesCleartextTraffic`）。本番では https にして外してください。
+
+## macOS アプリ（デスクトップ）
+
+iOS と同じ画面・機能（家族機能を含む）が Mac のウィンドウアプリとして動きます。backend を起動してから:
+
+```bash
+flutter run -d macos                                   # 開発（ホットリロードあり）
+flutter build macos --debug                            # .app を作る
+open build/macos/Build/Products/Debug/FridgeStock.app  # 起動
+```
+
+- 接続先は既定で `http://localhost:8080`。別の PC の backend に繋ぐときは `--dart-define=API_BASE_URL=...`
+- App Sandbox が有効なので、通信のために `macos/Runner/DebugProfile.entitlements`・`Release.entitlements` に `com.apple.security.network.client` を入れてある（消すと backend に繋がらない）
+- 参加情報（トークン）はサンドボックス内 `~/Library/Containers/com.fridgestock.fridgestock/` に保存され、アプリを終了しても参加したまま。iOS/Android とは別の端末として扱われる
+- ウィンドウは初期 520×760、最小 360×520（`macos/Runner/MainFlutterWindow.swift`）。広げても中身は最大幅 720 で中央に寄せる（`lib/main.dart` の `maxContentWidth`）
+- ビルドには Xcode と CocoaPods が必要。`build/` を iCloud 外へのシンボリックリンクにしておく理由は下の「注意」と同じ（macOS ビルドも同じ `build/` に出る）
 
 ## テスト
 
@@ -77,5 +93,5 @@ $SDK/emulator/emulator -avd FridgeStock_Pixel
 
 ## 注意
 
-- **iCloud 同期フォルダでの iOS ビルド**: `Documents` が iCloud 同期下にあると、ビルド成果物に拡張属性が付いて codesign が失敗する（"resource fork, Finder information, or similar detritus not allowed"）。そのため `build/` は `~/Library/Caches/FridgeStock/mobile-build` へのシンボリックリンクにしてある。
+- **iCloud 同期フォルダでの iOS / macOS ビルド**: `Documents` が iCloud 同期下にあると、ビルド成果物に拡張属性が付いて codesign が失敗する（"resource fork, Finder information, or similar detritus not allowed"）。そのため `build/` は `~/Library/Caches/FridgeStock/mobile-build` へのシンボリックリンクにしてある。
 - Flutter Web 表示のときだけ、場所フィルタのチップの日本語ラベルが途中で切れる。iOS シミュレータでは正しく表示されることを確認済み。
