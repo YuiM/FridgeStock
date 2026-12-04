@@ -61,6 +61,15 @@ flutter analyze
 flutter test
 ```
 
+画面の通し確認（動いている backend を使う。確認用の家族は最後に自動で削除）:
+
+```bash
+flutter test integration_test/screens_test.dart -d macos --dart-define=PHASE=1
+flutter test integration_test/screens_test.dart -d macos --dart-define=PHASE=2   # 再起動後の確認と後片付け
+```
+
+結果は `CHECK` の行、スクリーンショットは `SHOT` の行のパスに出ます（アプリ自身が書き出すので画面収録の権限は不要）。
+
 ## 構成
 
 ```
