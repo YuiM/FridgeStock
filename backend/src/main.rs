@@ -35,7 +35,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let pool = fridgestock_backend::connect(&database_url, 5).await?;
     fridgestock_backend::household::log_legacy_household(&pool).await;
-    let app = fridgestock_backend::app_with_config(pool, Default::default(), &cors);
+    let mut app = fridgestock_backend::app_with_config(pool, Default::default(), &cors);
+    // STATIC_DIR を指定すると、同じアドレスで Web アプリ（Flutter Web のビルド）も配る
+    if let Ok(dir) = std::env::var("STATIC_DIR") {
+        let dir = std::path::PathBuf::from(dir);
+        if !dir.join("index.html").is_file() {
+            return Err(format!("STATIC_DIR「{}」に index.html がありません", dir.display()).into());
+        }
+        tracing::info!(dir = %dir.display(), "Web アプリも配信します");
+        app = fridgestock_backend::with_static_files(app, &dir);
+    }
 
     let addr = SocketAddr::new(bind, port);
     let listener = tokio::net::TcpListener::bind(addr).await?;

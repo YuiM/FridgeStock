@@ -107,4 +107,3 @@ $SDK/emulator/emulator -avd FridgeStock_Pixel
 ## 注意
 
 - **iCloud 同期フォルダでの iOS / macOS ビルド**: `Documents` が iCloud 同期下にあると、ビルド成果物に拡張属性が付いて codesign が失敗する（"resource fork, Finder information, or similar detritus not allowed"）。そのため `build/` は `~/Library/Caches/FridgeStock/mobile-build` へのシンボリックリンクにしてある。
-- Flutter Web 表示のときだけ、場所フィルタのチップの日本語ラベルが途中で切れる。iOS シミュレータでは正しく表示されることを確認済み。

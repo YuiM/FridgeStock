@@ -15,6 +15,7 @@ cargo run
 | `RUST_LOG` | `fridgestock_backend=debug,tower_http=info` | ログレベル |
 | `BIND_ADDR` | `0.0.0.0` | 待ち受けアドレス。リバースプロキシの後ろに置くなら `127.0.0.1` |
 | `CORS_ALLOWED_ORIGINS` | なし（全オリジン許可） | ブラウザから呼べるオリジンをカンマ区切りで列挙（例: `https://app.example.com`） |
+| `STATIC_DIR` | なし | 指定すると、API 以外のパスでそのフォルダ（Flutter Web のビルドなど）を配る。知らないパスは `index.html`、`Cache-Control: no-cache` |
 | `APP_ENV` | なし | `production` にすると `CORS_ALLOWED_ORIGINS`（https のみ）の指定が必須になり、なければ起動しない |
 
 ## 本番で動かすとき（CORS / https）

@@ -36,6 +36,10 @@
 - Flutter 3.50。Material は `package:material_ui/material_ui.dart` を使う
 - `Documents` は iCloud 同期下で、ビルド成果物に拡張属性が付いて codesign が失敗する。`mobile/build` は `~/Library/Caches/FridgeStock/mobile-build` へのシンボリックリンク。消したり付け替えたりしない
 
+### 家族用サーバー（実際に家族が使っている）
+- `deploy/home-mac/`（手順は同フォルダの README）。launchd で常駐、`127.0.0.1:8090`、DB は `~/Library/Application Support/FridgeStock/fridgestock.db`、Tailscale 経由で家族の端末から使う
+- 開発・テストでは使わない（開発は 8080 の開発用 backend）。家族用の DB を直接いじったり、勝手に止めたり入れ替えたりしない。更新はユーザーに頼まれたときに `install.sh` で
+
 ### 開発 DB・backend
 - backend はターミナルタブで動いていることが多い。ユーザーが動かしているものを勝手に止めない（止める・再起動するなら理由を言う）
 - 開発 DB の家族「既存の在庫」（招待コード `49BA-1588`）の招待コードは作り直さない・削除しない。テストには自分で新しい家族を作り、最後に消す

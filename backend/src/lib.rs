@@ -55,3 +55,15 @@ pub fn app_with_config(pool: SqlitePool, limits: rate_limit::Limits, cors: &Cors
         .layer(cors.layer())
         .layer(TraceLayer::new_for_http())
 }
+
+/// API 以外のパスで、ビルド済みの Web アプリ（Flutter Web の `build/web` など）を配る。
+/// 知らないパスは index.html を返す。更新がすぐ届くよう、ブラウザには毎回確認させる（no-cache）。
+pub fn with_static_files(router: Router, dir: &std::path::Path) -> Router {
+    use axum::http::{header, HeaderValue};
+    use tower_http::services::{ServeDir, ServeFile};
+    use tower_http::set_header::SetResponseHeader;
+
+    let files = ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html")));
+    let files = SetResponseHeader::overriding(files, header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    router.fallback_service(files)
+}

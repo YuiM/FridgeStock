@@ -474,3 +474,41 @@ async fn cors_allows_any_origin_in_dev() {
     let app = bare_app().await;
     assert_eq!(preflight(&app, "http://localhost:5173").await.as_deref(), Some("*"));
 }
+
+#[tokio::test]
+async fn serves_web_app_files_next_to_the_api() {
+    let dir = std::env::temp_dir().join(format!("fs-static-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("index.html"), "<!doctype html><title>FridgeStock</title>").unwrap();
+    std::fs::write(dir.join("main.js"), "console.log(1)").unwrap();
+    let app = fridgestock_backend::with_static_files(bare_app().await, &dir);
+
+    let get = |uri: &'static str| {
+        let app = app.clone();
+        async move {
+            let res = app.oneshot(Request::get(uri).body(Body::empty()).unwrap()).await.unwrap();
+            let status = res.status();
+            let cache = res.headers().get("cache-control").map(|v| v.to_str().unwrap().to_string());
+            let body = res.into_body().collect().await.unwrap().to_bytes();
+            (status, cache, String::from_utf8_lossy(&body).to_string())
+        }
+    };
+    let (status, cache, body) = get("/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("FridgeStock"));
+    assert_eq!(cache.as_deref(), Some("no-cache"));
+    let (_, _, body) = get("/main.js").await;
+    assert_eq!(body, "console.log(1)");
+    // 知らないパスは index.html（アプリ側の画面遷移用）
+    let (status, _, body) = get("/some/page").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("FridgeStock"));
+    // API はそのまま
+    let (status, _, body) = get("/health").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("ok"));
+    let (status, _, _) = get("/api/items").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
