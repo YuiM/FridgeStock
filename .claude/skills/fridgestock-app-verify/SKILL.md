@@ -38,7 +38,7 @@ open build/macos/Build/Products/Debug/FridgeStock.app
 - 参加情報はサンドボックス内（`~/Library/Containers/com.fridgestock.fridgestock/`）に残る
 
 ### Web
-- `flutter build web` → プレビュー設定 `fridgestock-mobile-web`（`Documents/Githu/.claude/launch.json`、`build/web` を 5180 番で配信）
+- `flutter build web` → プレビュー設定 `fridgestock-mobile-web`（`GitApp/.claude/launch.json`、`build/web` を 5180 番で配信）
 - 以前あった「Web だけ場所フィルタの日本語ラベルが切れる」問題は Flutter 3.50 では再現しない（2026-12-05 確認）
 
 ## 画面の通し確認（integration_test）
