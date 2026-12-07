@@ -48,7 +48,7 @@
 
 ## 毎日の改善
 
-- 4アプリ共通のやり方で回す：`/Users/yuichiromori/GitApp/CLAUDE.md` と共通スキル `daily-improve`（`/Users/yuichiromori/GitApp/.claude/skills/daily-improve/`）。定期実行 `gitapp-daily-improve` が毎日 9・12・16時に1周
+- 4アプリ共通のやり方で回す：`/Users/yuichiromori/GitApp/CLAUDE.md` と共通スキル `daily-improve`（`/Users/yuichiromori/GitApp/.claude/skills/daily-improve/`）。定期実行 `gitapp-daily-improve` が毎日1回まわす（土曜は週の振り返りとスキルの改善。日程は共通 CLAUDE.md）
 - 次にやることは `docs/backlog.md`、ペルソナ（家族）は `docs/personas.md`
 - テストは、開発 backend（8080）と Web 版（`flutter build web` → 5180）を iPhone シミュレーターの Safari で開いて行う（家族は iPhone のブラウザ版を使っているため、ここがいちばん大事）。Flutter アプリは `fridgestock-app-verify`
 - **家族用サーバー（8090）には書き込まない・止めない**。マージしても家族用サーバーは変わらない。反映（`deploy/home-mac/install.sh`）はユーザーが頼んだときだけ。家族に届けたい変更がたまったら、レポートの「要判断」に書く
