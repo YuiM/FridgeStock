@@ -21,10 +21,11 @@
 
 ### git
 - コミット作成者はリポジトリ設定の `YuiM <25558306+YuiM@users.noreply.github.com>` のまま（本名を出さない）
+- 変更はブランチを切って PR で main に入れる（main に直接コミットしない）
 - このフォルダは複数の Claude セッションが同時に使うことがある。そのため
-  - ブランチを切り替えない・作らない。`git stash` / `git reset` / `git checkout -- .` など他人の変更を消す操作をしない
+  - ブランチを切り替えるのは `git status --porcelain` が空のときだけ。`git stash` / `git reset` / `git checkout -- .` など他人の変更を消す操作をしない
   - `git add -A` を使わず、自分が変えたファイルだけを指定してコミットする（新規は `git add <パス>`、`git commit -- <パス...>`）
-  - push はユーザーに頼まれたときだけ
+- 毎日の改善（下の「毎日の改善」）では、ブランチ作成・push・PR 作成は確認なしで行い、`daily/` の PR は CI がすべて合格したらマージしてよい。それ以外の push・マージはユーザーに頼まれたときだけ
 - `pubspec.yaml`・`Cargo.toml`・`package.json` を変えるときは、同時に動いているセッションのビルドと衝突し得るので先に知らせる
 
 ### テスト（変えた部分に応じて通す）
@@ -44,3 +45,11 @@
 - backend はターミナルタブで動いていることが多い。ユーザーが動かしているものを勝手に止めない（止める・再起動するなら理由を言う）
 - 開発 DB の家族「既存の在庫」（招待コード `49BA-1588`）の招待コードは作り直さない・削除しない。テストには自分で新しい家族を作り、最後に消す
 - 招待コードの参加には回数制限がある（同じ IP から 15 分に 5 回間違えると 429）。わざと間違ったコードを何度も送らない
+
+## 毎日の改善
+
+- 4アプリ共通のやり方で回す：`/Users/yuichiromori/GitApp/CLAUDE.md` と共通スキル `daily-improve`（`/Users/yuichiromori/GitApp/.claude/skills/daily-improve/`）。定期実行 `gitapp-daily-improve` が毎日 9・12・16時に1周
+- 次にやることは `docs/backlog.md`、ペルソナ（家族）は `docs/personas.md`
+- テストは、開発 backend（8080）と Web 版（`flutter build web` → 5180）を iPhone シミュレーターの Safari で開いて行う（家族は iPhone のブラウザ版を使っているため、ここがいちばん大事）。Flutter アプリは `fridgestock-app-verify`
+- **家族用サーバー（8090）には書き込まない・止めない**。マージしても家族用サーバーは変わらない。反映（`deploy/home-mac/install.sh`）はユーザーが頼んだときだけ。家族に届けたい変更がたまったら、レポートの「要判断」に書く
+- ユーザーが「Go」と言ったら、`daily-improve` を FridgeStock で1周回す
