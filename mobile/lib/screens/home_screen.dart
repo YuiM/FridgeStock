@@ -5,16 +5,20 @@ import 'package:material_ui/material_ui.dart';
 import '../api/api_client.dart';
 import '../models/item.dart';
 import '../state/inventory_store.dart';
+import '../state/quick_add_store.dart';
 import '../state/session_store.dart';
 import '../widgets/item_tile.dart';
 import 'household_screen.dart';
 import 'item_form_screen.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.store, required this.session});
+  const HomeScreen({super.key, required this.store, required this.session, this.quickAdd});
 
   final InventoryStore store;
   final SessionStore session;
+
+  /// よく買う物の履歴（追加画面の候補）
+  final QuickAddStore? quickAdd;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -32,6 +36,7 @@ class _HomeScreenState extends State<HomeScreen> {
     // 前の家族のデータを出さないように捨ててから読み込む
     store.reset();
     store.refresh();
+    widget.quickAdd?.load();
   }
 
   @override
@@ -56,7 +61,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _openForm([Item? item]) async {
     final message = await Navigator.of(context).push<String>(
-      MaterialPageRoute(builder: (_) => ItemFormScreen(store: store, item: item)),
+      MaterialPageRoute(builder: (_) => ItemFormScreen(store: store, item: item, quickAdd: widget.quickAdd)),
     );
     if (message != null && mounted) _showSnack(message);
   }
