@@ -43,6 +43,38 @@ void main() {
     expect(storage.token, isNotNull);
   });
 
+  testWidgets('全角で打っても参加できる。かなが混ざると送らずに案内する（F-001）', (tester) async {
+    tester.view.physicalSize = const Size(1080, 3200);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.reset);
+    final (backend, storage) = await pumpApp(tester, signedIn: false, setup: (b) => b.seed('卵'));
+    final codeField = find.widgetWithText(TextField, '招待コード');
+    final join = find.byKey(const ValueKey('join-household'));
+
+    // 日本語キーボードのまま「BA」を打つと「ば」になる。サーバーに送らない（回数制限を減らさない）
+    await tester.enterText(codeField, 'ABCDEFGば');
+    await tester.tap(join);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('キーボードを「ABC」'), findsOneWidget);
+    expect(storage.token, isNull);
+
+    // 文字数が足りないときも送らない
+    await tester.enterText(codeField, 'ABCD-EFG');
+    await tester.tap(join);
+    await tester.pumpAndSettle();
+    expect(find.text('招待コードは8文字です（いま7文字）'), findsOneWidget);
+    expect(backend.tokens, isEmpty);
+
+    // 全角の英数字・長音記号は半角に直して送る
+    await tester.enterText(codeField, 'ａｂｃｄーｅｆｇｈ');
+    await tester.pump();
+    expect(tester.widget<TextField>(codeField).controller!.text, 'ABCD-EFGH');
+    await tester.tap(join);
+    await tester.pumpAndSettle();
+    expect(find.text('卵'), findsOneWidget);
+    expect(storage.token, isNotNull);
+  });
+
   testWidgets('家族画面で招待コードを見て作り直し、抜けると最初の画面に戻る', (tester) async {
     final (backend, storage) = await pumpApp(tester);
     await tester.tap(find.byTooltip('家族'));

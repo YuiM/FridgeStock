@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -49,15 +50,27 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   void _join() {
-    if (_code.text.trim().isEmpty) {
+    final code = normalizeInviteCodeInput(_code.text);
+    if (code.isEmpty) {
       _showSnack('招待コードを入力してください');
       return;
     }
-    _run(() => widget.session.join(_code.text));
+    // かな・漢字が混ざったまま送ると「間違い」に数えられ、5回で15分参加できなくなる。送る前に止める
+    if (!RegExp(r'^[0-9A-Z]+$').hasMatch(code)) {
+      _showSnack('招待コードは英数字です。キーボードを「ABC」（英字）に切り替えて入力してください');
+      return;
+    }
+    if (code.length != 8) {
+      _showSnack('招待コードは8文字です（いま${code.length}文字）');
+      return;
+    }
+    _run(() => widget.session.join(code));
   }
 
-  void _showSnack(String m) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+  // 前の案内が残っていると次の案内が出るまで待たされるので、入れ替える
+  void _showSnack(String m) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(m)));
 
   @override
   Widget build(BuildContext context) {
@@ -108,14 +121,16 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   TextField(
                     controller: _code,
                     decoration: const InputDecoration(labelText: '招待コード', hintText: 'XXXX-XXXX'),
-                    // 英数キーボードを出し、変換・予測を使わない
-                    keyboardType: TextInputType.visiblePassword,
+                    // 英数キーボードを出し、変換・予測を使わない。
+                    // Web（iPhone の Safari）では visiblePassword でもかな入力のままなので、
+                    // 英字キーボードしか出ない url を使う（F-001）
+                    keyboardType: kIsWeb ? TextInputType.url : TextInputType.visiblePassword,
                     textCapitalization: TextCapitalization.characters,
                     autocorrect: false,
                     enableSuggestions: false,
                     inputFormatters: [
-                      FilteringTextInputFormatter.allow(RegExp(r'[0-9A-Za-z\- ]')),
-                      _UpperCaseFormatter(),
+                      // かなを黙って消すと、足りないコードを送ってしまう。残して「参加する」で案内する
+                      _InviteCodeFormatter(),
                       LengthLimitingTextInputFormatter(12),
                     ],
                     textInputAction: TextInputAction.done,
@@ -166,8 +181,34 @@ class _Section extends StatelessWidget {
   }
 }
 
-class _UpperCaseFormatter extends TextInputFormatter {
+/// 全角英数字・全角ハイフンを半角に、英字を大文字にする（例: "ａｂ１２－３" → "AB12-3"）
+String toHalfWidthUpper(String input) {
+  final buf = StringBuffer();
+  for (final r in input.runes) {
+    if (r >= 0xFF01 && r <= 0xFF5E) {
+      buf.writeCharCode(r - 0xFEE0); // 全角 ASCII
+    } else if (r == 0x3000) {
+      buf.write(' ');
+    } else if (r == 0x2010 || r == 0x2012 || r == 0x2013 || r == 0x2014 || r == 0x2212 || r == 0x30FC) {
+      buf.write('-'); // ‐ ‒ – — − ー
+    } else {
+      buf.writeCharCode(r);
+    }
+  }
+  return buf.toString().toUpperCase();
+}
+
+/// 送る前の招待コード: 半角・大文字にして、区切り（ハイフン・空白）を除く
+String normalizeInviteCodeInput(String input) =>
+    toHalfWidthUpper(input).replaceAll(RegExp(r'[\s\-]'), '');
+
+class _InviteCodeFormatter extends TextInputFormatter {
   @override
-  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) =>
-      newValue.copyWith(text: newValue.text.toUpperCase());
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    // 変換中（下線つきの未確定文字）は書き換えない。確定してから直す
+    if (newValue.composing.isValid && !newValue.composing.isCollapsed) return newValue;
+    final text = toHalfWidthUpper(newValue.text);
+    if (text == newValue.text) return newValue;
+    return newValue.copyWith(text: text);
+  }
 }

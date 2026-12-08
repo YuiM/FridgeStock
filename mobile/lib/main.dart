@@ -4,24 +4,36 @@ import 'api/api_client.dart';
 import 'screens/home_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'state/inventory_store.dart';
+import 'state/quick_add_store.dart';
 import 'state/session_store.dart';
 
 void main() {
   final api = ApiClient();
   final session = SessionStore(api, SharedPrefsTokenStorage());
   final inventory = InventoryStore(api, onUnauthorized: session.signOutLocally);
+  final quickAdd = QuickAddStore(SharedPrefsQuickAddStorage());
+  // 家族を抜けたら、この端末の「よく買う物」の履歴も消す
+  session.addListener(() {
+    if (session.status == SessionStatus.signedOut) quickAdd.clear();
+  });
   session.init();
-  runApp(FridgeStockApp(session: session, inventory: inventory));
+  runApp(FridgeStockApp(session: session, inventory: inventory, quickAdd: quickAdd));
 }
 
 /// 画面の中身の最大幅。スマホでは効かず、デスクトップの広いウィンドウでだけ効く
 const double maxContentWidth = 720;
 
 class FridgeStockApp extends StatelessWidget {
-  const FridgeStockApp({super.key, required this.session, required this.inventory});
+  const FridgeStockApp({
+    super.key,
+    required this.session,
+    required this.inventory,
+    this.quickAdd,
+  });
 
   final SessionStore session;
   final InventoryStore inventory;
+  final QuickAddStore? quickAdd;
 
   @override
   Widget build(BuildContext context) {
@@ -57,6 +69,7 @@ class FridgeStockApp extends StatelessWidget {
               key: ValueKey(session.api.token),
               store: inventory,
               session: session,
+              quickAdd: quickAdd,
             ),
         },
       ),

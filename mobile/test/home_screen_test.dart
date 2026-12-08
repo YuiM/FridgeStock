@@ -5,6 +5,7 @@ import 'package:fridgestock/api/api_client.dart';
 import 'package:fridgestock/main.dart';
 import 'package:fridgestock/models/item.dart';
 import 'package:fridgestock/state/inventory_store.dart';
+import 'package:fridgestock/state/quick_add_store.dart';
 import 'package:fridgestock/state/session_store.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -59,6 +60,11 @@ class FakeBackend {
           final item = {...body, 'id': '${++_seq}'};
           items.add(item);
           return _json(item, 201);
+        }
+        final del = RegExp(r'^/api/items/(\w+)$').firstMatch(path);
+        if (req.method == 'DELETE' && del != null) {
+          items.removeWhere((i) => i['id'] == del.group(1));
+          return http.Response('', 204);
         }
         final consume = RegExp(r'^/api/items/(\w+)/consume$').firstMatch(path);
         if (req.method == 'POST' && consume != null) {
@@ -118,6 +124,7 @@ Future<(FakeBackend, MemoryTokenStorage)> pumpApp(
   WidgetTester tester, {
   void Function(FakeBackend)? setup,
   bool signedIn = true,
+  QuickAddStore? quickAdd,
 }) async {
   final backend = FakeBackend();
   setup?.call(backend);
@@ -130,7 +137,8 @@ Future<(FakeBackend, MemoryTokenStorage)> pumpApp(
   final session = SessionStore(api, storage);
   final inventory = InventoryStore(api, onUnauthorized: session.signOutLocally);
   await session.init();
-  await tester.pumpWidget(FridgeStockApp(session: session, inventory: inventory));
+  await tester.pumpWidget(
+      FridgeStockApp(session: session, inventory: inventory, quickAdd: quickAdd));
   await tester.pumpAndSettle();
   return (backend, storage);
 }
@@ -195,5 +203,82 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('「卵」を使い切りました'), findsOneWidget);
     expect(find.textContaining('まだ食材がありません'), findsOneWidget);
+  });
+
+  group('よく買う物（ワンタップ追加）', () {
+    void tallView(WidgetTester tester) {
+      tester.view.physicalSize = const Size(1080, 3200);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.reset);
+    }
+
+    testWidgets('履歴がなければ候補は出ず、フォームで追加すると覚える', (tester) async {
+      tallView(tester);
+      final quickAdd = QuickAddStore(MemoryQuickAddStorage());
+      await pumpApp(tester, quickAdd: quickAdd);
+      await tester.tap(find.text('追加'));
+      await tester.pumpAndSettle();
+      expect(find.text('よく買う物'), findsNothing);
+
+      await tester.enterText(find.widgetWithText(TextFormField, '名前'), '牛乳');
+      await tester.tap(find.widgetWithText(ActionChip, '1週間後'));
+      final save = find.byKey(const ValueKey('save-button'));
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+
+      final t = quickAdd.suggestions().single;
+      expect(t.name, '牛乳');
+      expect(t.expiryDays, 7);
+
+      // 次に追加画面を開くと候補に出る
+      await tester.tap(find.text('追加'));
+      await tester.pumpAndSettle();
+      expect(find.text('よく買う物'), findsOneWidget);
+      expect(find.byKey(const ValueKey('quick-add-牛乳')), findsOneWidget);
+    });
+
+    testWidgets('候補をタップすると前回と同じ内容ですぐ追加、続けて追加でき、取り消せる', (tester) async {
+      tallView(tester);
+      final quickAdd = QuickAddStore(MemoryQuickAddStorage());
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      await quickAdd.record(ItemInput(
+        name: '卵',
+        category: 'egg',
+        quantity: 10,
+        unit: '個',
+        location: StorageLocation.fridge,
+        expiryDate: today.add(const Duration(days: 14)),
+      ));
+      final (backend, _) = await pumpApp(tester, quickAdd: quickAdd);
+      await tester.tap(find.text('追加'));
+      await tester.pumpAndSettle();
+
+      final chip = find.byKey(const ValueKey('quick-add-卵'));
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      expect(backend.items, hasLength(1));
+      expect(backend.items.single['name'], '卵');
+      expect(backend.items.single['quantity'], 10);
+      expect(backend.items.single['category'], 'egg');
+      expect(backend.items.single['expiry_date'],
+          formatDate(today.add(const Duration(days: 14))));
+      expect(find.textContaining('「卵」を追加しました'), findsOneWidget);
+      // フォームは閉じず、もう一度押せる
+      expect(find.text('食材を追加'), findsOneWidget);
+      expect(quickAdd.suggestions().single.count, 2);
+
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      expect(backend.items, hasLength(2));
+      expect(find.text('卵 ×2'), findsOneWidget);
+
+      await tester.tap(find.text('取り消す'));
+      await tester.pumpAndSettle();
+      expect(backend.items, hasLength(1));
+      expect(find.text('「卵」の追加を取り消しました'), findsOneWidget);
+      expect(quickAdd.suggestions().single.count, 2);
+    });
   });
 }
