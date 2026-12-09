@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fridgestock/models/item.dart';
+import 'package:fridgestock/state/inventory_store.dart';
 
 Item _item({DateTime? expiry, double quantity = 1}) => Item(
       id: '1',
@@ -64,5 +65,57 @@ void main() {
     expect(formatQuantity(1.25), '1.25');
     expect(formatDate(DateTime(2026, 1, 5)), '2026-01-05');
     expect(formatDateJa(DateTime(2026, 12, 10)), '2026/12/10(木)');
+  });
+
+  group('isSameStock（よく買う物を同じ在庫に足すか）', () {
+    const item = Item(
+      id: '1',
+      name: '牛乳',
+      category: 'dairy',
+      quantity: 1,
+      unit: '本',
+      location: StorageLocation.fridge,
+      expiryDate: null,
+    );
+    ItemInput input({
+      String name = '牛乳',
+      String unit = '本',
+      StorageLocation loc = StorageLocation.fridge,
+      DateTime? expiry,
+    }) => ItemInput(
+      name: name,
+      category: 'dairy',
+      quantity: 1,
+      unit: unit,
+      location: loc,
+      expiryDate: expiry,
+    );
+
+    test('名前（前後の空白・大文字小文字）・単位・場所・期限が同じなら同じ在庫', () {
+      expect(isSameStock(item, input(name: ' 牛乳 ')), isTrue);
+      final withDate = Item(
+        id: '2',
+        name: 'Milk',
+        category: 'dairy',
+        quantity: 1,
+        unit: '本',
+        location: StorageLocation.fridge,
+        expiryDate: DateTime(2026, 12, 16),
+      );
+      expect(
+        isSameStock(
+          withDate,
+          input(name: 'milk', expiry: DateTime(2026, 12, 16, 9)),
+        ),
+        isTrue,
+      );
+    });
+
+    test('どれかが違えば別の在庫', () {
+      expect(isSameStock(item, input(unit: '個')), isFalse);
+      expect(isSameStock(item, input(loc: StorageLocation.freezer)), isFalse);
+      expect(isSameStock(item, input(expiry: DateTime(2026, 12, 16))), isFalse);
+      expect(isSameStock(item, input(name: '低脂肪牛乳')), isFalse);
+    });
   });
 }

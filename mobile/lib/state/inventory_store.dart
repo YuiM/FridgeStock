@@ -76,6 +76,39 @@ class InventoryStore extends ChangeNotifier {
     return item;
   }
 
+  /// よく買う物のワンタップ追加。同じ名前・単位・場所・期限の在庫があれば、
+  /// 行を増やさずその数量に足す（期限が違う物は家族が分けて管理したいので別の行にする）。
+  Future<QuickAddOutcome> addOrMerge(ItemInput input) async {
+    final candidates = await api.fetchItems(query: input.name);
+    Item? same;
+    for (final i in candidates) {
+      if (isSameStock(i, input)) {
+        same = i;
+        break;
+      }
+    }
+    final item = same == null
+        ? await api.createItem(input)
+        : await api.setQuantity(same.id, same.quantity + input.quantity);
+    await refresh();
+    return QuickAddOutcome(
+      item: item,
+      added: input.quantity,
+      previousQuantity: same?.quantity,
+    );
+  }
+
+  /// [addOrMerge] を取り消す（新しい行なら消し、足した分なら元の数量に戻す）
+  Future<void> undoQuickAdd(QuickAddOutcome outcome) async {
+    final previous = outcome.previousQuantity;
+    if (previous == null) {
+      await api.deleteItem(outcome.item.id);
+    } else {
+      await api.setQuantity(outcome.item.id, previous);
+    }
+    await refresh();
+  }
+
   Future<Item> update(String id, ItemInput input) async {
     final item = await api.updateItem(id, input);
     await refresh();
@@ -93,4 +126,35 @@ class InventoryStore extends ChangeNotifier {
     await refresh();
     return result;
   }
+}
+
+/// [InventoryStore.addOrMerge] の結果
+class QuickAddOutcome {
+  const QuickAddOutcome({
+    required this.item,
+    required this.added,
+    this.previousQuantity,
+  });
+
+  /// 追加した（または数量を足した）在庫
+  final Item item;
+
+  /// 足した数量
+  final double added;
+
+  /// 既存の在庫に足したときの、足す前の数量。新しい行なら null
+  final double? previousQuantity;
+
+  bool get merged => previousQuantity != null;
+}
+
+/// 同じ在庫として数量をまとめてよいか（名前は大文字小文字と前後の空白を無視）
+bool isSameStock(Item item, ItemInput input) {
+  bool sameDate(DateTime? a, DateTime? b) => a == null || b == null
+      ? a == b
+      : a.year == b.year && a.month == b.month && a.day == b.day;
+  return item.name.trim().toLowerCase() == input.name.trim().toLowerCase() &&
+      item.unit.trim() == input.unit.trim() &&
+      item.location == input.location &&
+      sameDate(item.expiryDate, input.expiryDate);
 }

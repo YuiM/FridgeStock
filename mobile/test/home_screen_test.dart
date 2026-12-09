@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 class FakeBackend {
   final items = <Map<String, dynamic>>[];
   int _seq = 0;
+  int patchCount = 0;
 
   /// 有効なトークン（家族参加済みの端末）
   final tokens = <String>{};
@@ -50,7 +51,11 @@ class FakeBackend {
         }
         if (req.method == 'GET' && path == '/api/items') {
           final loc = req.url.queryParameters['location'];
-          return _json(items.where((i) => loc == null || i['location'] == loc).toList());
+          final q = req.url.queryParameters['q'];
+          return _json(items
+              .where((i) => loc == null || i['location'] == loc)
+              .where((i) => q == null || (i['name'] as String).contains(q))
+              .toList());
         }
         if (req.method == 'GET' && path == '/api/summary') {
           return _json({'total': items.length, 'expired': 0, 'expiring_soon': 0, 'by_location': []});
@@ -62,6 +67,12 @@ class FakeBackend {
           return _json(item, 201);
         }
         final del = RegExp(r'^/api/items/(\w+)$').firstMatch(path);
+        if (req.method == 'PATCH' && del != null) {
+          patchCount++;
+          final item = items.firstWhere((i) => i['id'] == del.group(1));
+          item.addAll(jsonDecode(req.body) as Map<String, dynamic>);
+          return _json(item);
+        }
         if (req.method == 'DELETE' && del != null) {
           items.removeWhere((i) => i['id'] == del.group(1));
           return http.Response('', 204);
@@ -269,16 +280,89 @@ void main() {
       expect(find.text('食材を追加'), findsOneWidget);
       expect(quickAdd.suggestions().single.count, 2);
 
+      // 同じ日の2回目は行を増やさず数量を足す（F-011）
       await tester.tap(chip);
       await tester.pumpAndSettle();
-      expect(backend.items, hasLength(2));
+      expect(backend.items, hasLength(1));
+      expect(backend.items.single['quantity'], 20);
       expect(find.text('卵 ×2'), findsOneWidget);
+      expect(find.textContaining('「卵」を10個足しました（合計 20個'), findsOneWidget);
 
+      // 取り消すと足す前の数量に戻る
       await tester.tap(find.text('取り消す'));
       await tester.pumpAndSettle();
       expect(backend.items, hasLength(1));
+      expect(backend.items.single['quantity'], 10);
       expect(find.text('「卵」の追加を取り消しました'), findsOneWidget);
       expect(quickAdd.suggestions().single.count, 2);
+    });
+
+    Future<QuickAddStore> milkHistory({int days = 7, String location = 'fridge'}) async {
+      final quickAdd = QuickAddStore(MemoryQuickAddStorage());
+      final now = DateTime.now();
+      await quickAdd.record(ItemInput(
+        name: '牛乳',
+        category: 'dairy',
+        quantity: 1,
+        unit: '本',
+        location: StorageLocation.fromJson(location),
+        expiryDate: DateTime(now.year, now.month, now.day).add(Duration(days: days)),
+      ));
+      return quickAdd;
+    }
+
+    testWidgets('ホームの候補から1タップで追加でき、取り消すと行が消える', (tester) async {
+      final quickAdd = await milkHistory();
+      final (backend, _) = await pumpApp(tester, quickAdd: quickAdd);
+      expect(find.byKey(const ValueKey('home-quick-add')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('quick-add-牛乳')));
+      await tester.pumpAndSettle();
+      expect(backend.items.single['name'], '牛乳');
+      expect(find.textContaining('「牛乳」を追加しました（1本'), findsOneWidget);
+      // 一覧にも出る
+      expect(find.widgetWithText(ListTile, '牛乳'), findsOneWidget);
+
+      await tester.tap(find.text('取り消す'));
+      await tester.pumpAndSettle();
+      expect(backend.items, isEmpty);
+    });
+
+    testWidgets('期限や場所が違う在庫には足さず、新しい行にする', (tester) async {
+      final quickAdd = await milkHistory();
+      final (backend, _) = await pumpApp(tester, quickAdd: quickAdd, setup: (b) {
+        b.seed('牛乳'); // 期限なし・単位「個」
+      });
+      await tester.tap(find.byKey(const ValueKey('quick-add-牛乳')));
+      await tester.pumpAndSettle();
+      expect(backend.items, hasLength(2));
+      expect(backend.patchCount, 0);
+    });
+
+    testWidgets('検索中はホームに候補を出さない', (tester) async {
+      final quickAdd = await milkHistory();
+      await pumpApp(tester, quickAdd: quickAdd);
+      await tester.tap(find.byTooltip('検索'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('home-quick-add')), findsNothing);
+    });
+
+    testWidgets('長押しで候補から外せて、元に戻せる', (tester) async {
+      final quickAdd = await milkHistory();
+      final (backend, _) = await pumpApp(tester, quickAdd: quickAdd);
+      await tester.longPress(find.byKey(const ValueKey('quick-add-牛乳')));
+      await tester.pumpAndSettle();
+      expect(find.text('「牛乳」を候補から外しますか？'), findsOneWidget);
+      await tester.tap(find.text('外す'));
+      await tester.pumpAndSettle();
+      expect(quickAdd.suggestions(), isEmpty);
+      expect(find.byKey(const ValueKey('home-quick-add')), findsNothing);
+      expect(backend.items, isEmpty);
+
+      await tester.tap(find.text('元に戻す'));
+      await tester.pumpAndSettle();
+      expect(quickAdd.suggestions().single.name, '牛乳');
+      expect(find.byKey(const ValueKey('quick-add-牛乳')), findsOneWidget);
     });
   });
 }

@@ -112,6 +112,13 @@ class ApiClient {
     return Item.fromJson(body as Map<String, dynamic>);
   }
 
+  /// 数量だけを変える（よく買う物を同じ在庫に足す・その取り消し）
+  Future<Item> setQuantity(String id, double quantity) async {
+    final body = await _send(() => _client.patch(_uri('/api/items/$id'),
+        headers: _headers(json: true), body: jsonEncode({'quantity': quantity})));
+    return Item.fromJson(body as Map<String, dynamic>);
+  }
+
   Future<void> deleteItem(String id) async {
     await _send(() => _client.delete(_uri('/api/items/$id'), headers: _headers()));
   }

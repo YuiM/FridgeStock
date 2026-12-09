@@ -8,6 +8,7 @@ import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
 import '../state/session_store.dart';
 import '../widgets/item_tile.dart';
+import '../widgets/quick_add_bar.dart';
 import 'household_screen.dart';
 import 'item_form_screen.dart';
 
@@ -17,7 +18,7 @@ class HomeScreen extends StatefulWidget {
   final InventoryStore store;
   final SessionStore session;
 
-  /// よく買う物の履歴（追加画面の候補）
+  /// よく買う物の履歴（ホームと追加画面の候補）
   final QuickAddStore? quickAdd;
 
   @override
@@ -139,6 +140,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   onSelected: store.setLocationFilter,
                 ),
               ),
+              // よく買う物はホームからも1タップで追加できる（検索中は出さない）
+              if (widget.quickAdd != null && !_searching && store.query.isEmpty)
+                SliverToBoxAdapter(
+                  child: QuickAddBar(store: store, quickAdd: widget.quickAdd!, singleLine: true),
+                ),
               if (store.loading && store.items.isEmpty)
                 const SliverToBoxAdapter(child: LinearProgressIndicator()),
               ..._buildBody(context),

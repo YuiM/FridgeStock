@@ -4,6 +4,7 @@ import '../api/api_client.dart';
 import '../models/item.dart';
 import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
+import '../widgets/quick_add_bar.dart';
 
 /// 追加・編集画面。保存・削除に成功したらスナックバー用のメッセージを返して閉じる。
 class ItemFormScreen extends StatefulWidget {
@@ -31,9 +32,6 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
   late StorageLocation _location;
   DateTime? _expiry;
   bool _saving = false;
-
-  /// この画面でワンタップ追加した回数（名前ごと）。チップに ✓ を付ける
-  final Map<String, int> _quickAdded = {};
 
   bool get _isEdit => widget.item != null;
 
@@ -136,99 +134,6 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
     }
   }
 
-  /// よく買う物を前回と同じ内容ですぐ追加する。画面は閉じず、続けて追加できる
-  Future<void> _quickAddItem(QuickAddTemplate t) async {
-    final quickAdd = widget.quickAdd!;
-    final input = t.toInput(_today);
-    setState(() => _saving = true);
-    try {
-      final item = await widget.store.add(input);
-      final previous = await quickAdd.record(input);
-      if (!mounted) return;
-      setState(() => _quickAdded.update(t.name, (n) => n + 1, ifAbsent: () => 1));
-      final expiry = input.expiryDate == null ? '期限なし' : '期限 ${formatDateJa(input.expiryDate!)}';
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(
-          content: Text('「${t.name}」を追加しました（${formatQuantity(input.quantity)}${input.unit}・$expiry）'),
-          action: SnackBarAction(
-            label: '取り消す',
-            onPressed: () => _undoQuickAdd(t.name, item.id, previous),
-          ),
-        ));
-    } on ApiException catch (e) {
-      _showError(e.message);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _undoQuickAdd(String name, String itemId, QuickAddTemplate? previous) async {
-    try {
-      await widget.store.remove(itemId);
-      await widget.quickAdd?.undo(name, previous);
-      if (!mounted) return;
-      setState(() {
-        final n = (_quickAdded[name] ?? 1) - 1;
-        if (n <= 0) {
-          _quickAdded.remove(name);
-        } else {
-          _quickAdded[name] = n;
-        }
-      });
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('「$name」の追加を取り消しました')));
-    } on ApiException catch (e) {
-      _showError(e.message);
-    }
-  }
-
-  Widget _buildQuickAdd(BuildContext context) {
-    final quickAdd = widget.quickAdd;
-    if (_isEdit || quickAdd == null) return const SizedBox.shrink();
-    return ListenableBuilder(
-      listenable: quickAdd,
-      builder: (context, _) {
-        final list = quickAdd.suggestions();
-        if (list.isEmpty) return const SizedBox.shrink();
-        final textTheme = Theme.of(context).textTheme;
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('よく買う物', style: textTheme.labelLarge),
-              const SizedBox(height: 2),
-              Text('タップすると前回と同じ内容ですぐ追加します', style: textTheme.bodySmall),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final t in list)
-                    ActionChip(
-                      key: ValueKey('quick-add-${t.name}'),
-                      avatar: _quickAdded.containsKey(t.name)
-                          ? const Icon(Icons.check, size: 18)
-                          : Text(Category.of(t.category).emoji),
-                      label: Text(_quickAdded.containsKey(t.name) && _quickAdded[t.name]! > 1
-                          ? '${t.name} ×${_quickAdded[t.name]}'
-                          : t.name),
-                      tooltip: '${t.name}を追加',
-                      onPressed: _saving ? null : () => _quickAddItem(t),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              const Divider(height: 1),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
   void _showError(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
@@ -254,7 +159,8 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            _buildQuickAdd(context),
+            if (!_isEdit && widget.quickAdd != null)
+              QuickAddBar(store: widget.store, quickAdd: widget.quickAdd!, enabled: !_saving),
             TextFormField(
               controller: _name,
               // よく買う物があるときは、キーボードで候補を隠さない

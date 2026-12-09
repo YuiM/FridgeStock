@@ -1,0 +1,208 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../api/api_client.dart';
+import '../models/item.dart';
+import '../state/inventory_store.dart';
+import '../state/quick_add_store.dart';
+
+/// 「よく買う物」の候補。タップで前回と同じ内容をすぐ追加し、長押しで候補から外す。
+/// ホーム（横に1列）と追加画面（折り返し）の両方で使う。
+class QuickAddBar extends StatefulWidget {
+  const QuickAddBar({
+    super.key,
+    required this.store,
+    required this.quickAdd,
+    this.singleLine = false,
+    this.enabled = true,
+  });
+
+  final InventoryStore store;
+  final QuickAddStore quickAdd;
+
+  /// true なら横にスクロールする1列（ホーム用）
+  final bool singleLine;
+
+  /// false なら押せない（追加画面で保存中など）
+  final bool enabled;
+
+  @override
+  State<QuickAddBar> createState() => _QuickAddBarState();
+}
+
+class _QuickAddBarState extends State<QuickAddBar> {
+  /// この画面でワンタップ追加した回数（名前ごと）。チップに ✓ と ×n を付ける
+  final Map<String, int> _added = {};
+  bool _busy = false;
+
+  DateTime get _today {
+    final n = DateTime.now();
+    return DateTime(n.year, n.month, n.day);
+  }
+
+  void _snack(String message, {SnackBarAction? action}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message), action: action));
+  }
+
+  Future<void> _add(QuickAddTemplate t) async {
+    final input = t.toInput(_today);
+    setState(() => _busy = true);
+    try {
+      final outcome = await widget.store.addOrMerge(input);
+      final previous = await widget.quickAdd.record(input);
+      if (!mounted) return;
+      setState(() => _added.update(t.name, (n) => n + 1, ifAbsent: () => 1));
+      final expiry = input.expiryDate == null
+          ? '期限なし'
+          : '期限 ${formatDateJa(input.expiryDate!)}';
+      final added = '${formatQuantity(input.quantity)}${input.unit}';
+      _snack(
+        outcome.merged
+            ? '「${t.name}」を$added足しました（合計 ${outcome.item.quantityLabel}・$expiry）'
+            : '「${t.name}」を追加しました（$added・$expiry）',
+        action: SnackBarAction(
+          label: '取り消す',
+          onPressed: () => _undo(t.name, outcome, previous),
+        ),
+      );
+    } on ApiException catch (e) {
+      _snack(e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _undo(
+    String name,
+    QuickAddOutcome outcome,
+    QuickAddTemplate? previous,
+  ) async {
+    try {
+      await widget.store.undoQuickAdd(outcome);
+      await widget.quickAdd.undo(name, previous);
+      if (!mounted) return;
+      setState(() {
+        final n = (_added[name] ?? 1) - 1;
+        if (n <= 0) {
+          _added.remove(name);
+        } else {
+          _added[name] = n;
+        }
+      });
+      _snack('「$name」の追加を取り消しました');
+    } on ApiException catch (e) {
+      _snack(e.message);
+    }
+  }
+
+  Future<void> _confirmForget(QuickAddTemplate t) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('「${t.name}」を候補から外しますか？'),
+        content: const Text('よく買う物に出なくなります。在庫はそのままです。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('外す'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await widget.quickAdd.forget(t.name);
+    _snack(
+      '「${t.name}」を候補から外しました',
+      action: SnackBarAction(
+        label: '元に戻す',
+        onPressed: () => widget.quickAdd.undo(t.name, t),
+      ),
+    );
+  }
+
+  Widget _chip(QuickAddTemplate t) {
+    final n = _added[t.name];
+    return Semantics(
+      onLongPressHint: '候補から外す',
+      child: GestureDetector(
+        onLongPress: () => _confirmForget(t),
+        child: ActionChip(
+          key: ValueKey('quick-add-${t.name}'),
+          avatar: n != null
+              ? const Icon(Icons.check, size: 18)
+              : Text(Category.of(t.category).emoji),
+          label: Text(n != null && n > 1 ? '${t.name} ×$n' : t.name),
+          onPressed: (_busy || !widget.enabled) ? null : () => _add(t),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.quickAdd,
+      builder: (context, _) {
+        final list = widget.quickAdd.suggestions();
+        if (list.isEmpty) return const SizedBox.shrink();
+        final textTheme = Theme.of(context).textTheme;
+        if (widget.singleLine) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                child: Text(
+                  'よく買う物（タップで追加・長押しで外す）',
+                  style: textTheme.labelMedium,
+                ),
+              ),
+              SingleChildScrollView(
+                key: const ValueKey('home-quick-add'),
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+                child: Row(
+                  children: [
+                    for (final t in list)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: _chip(t),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        }
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('よく買う物', style: textTheme.labelLarge),
+              const SizedBox(height: 2),
+              Text(
+                'タップすると前回と同じ内容ですぐ追加します（長押しで候補から外す）',
+                style: textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [for (final t in list) _chip(t)],
+              ),
+              const SizedBox(height: 12),
+              const Divider(height: 1),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
