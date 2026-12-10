@@ -126,6 +126,25 @@ class InventoryStore extends ChangeNotifier {
     await refresh();
     return result;
   }
+
+  /// [consume] を取り消す。[before] は使う前の在庫、[after] は consume の戻り値。
+  /// 使い切って消えた物は同じ内容で作り直す（id は新しくなる）。
+  Future<void> undoConsume(Item before, Item? after) async {
+    if (after != null) {
+      await api.setQuantity(before.id, before.quantity);
+    } else {
+      await api.createItem(ItemInput(
+        name: before.name,
+        category: before.category,
+        quantity: before.quantity,
+        unit: before.unit,
+        location: before.location,
+        expiryDate: before.expiryDate,
+        note: before.note,
+      ));
+    }
+    await refresh();
+  }
 }
 
 /// [InventoryStore.addOrMerge] の結果

@@ -216,6 +216,86 @@ void main() {
     expect(find.textContaining('まだ食材がありません'), findsOneWidget);
   });
 
+  testWidgets('「使った」は取り消せる（一部・使い切りの両方）', (tester) async {
+    final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('卵', quantity: 2));
+
+    await tester.tap(find.byTooltip('使った'));
+    await tester.pumpAndSettle();
+    expect(backend.items.single['quantity'], 1);
+    await tester.tap(find.text('取り消す'));
+    await tester.pumpAndSettle();
+    expect(backend.items.single['quantity'], 2);
+    expect(find.text('「卵」を元に戻しました（2個）'), findsOneWidget);
+
+    // 1 個にしてから使い切る → 取り消すと同じ内容で戻る
+    await tester.tap(find.byTooltip('使った'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('使った'));
+    await tester.pumpAndSettle();
+    expect(backend.items, isEmpty);
+    await tester.tap(find.text('取り消す'));
+    await tester.pumpAndSettle();
+    expect(backend.items.single['name'], '卵');
+    expect(backend.items.single['quantity'], 1);
+    expect(backend.items.single['unit'], '個');
+    expect(find.widgetWithText(ListTile, '卵'), findsOneWidget);
+  });
+
+  group('買い物リスト', () {
+    Future<QuickAddStore> history() async {
+      final quickAdd = QuickAddStore(MemoryQuickAddStorage());
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      for (final (name, qty, unit) in [('牛乳', 1.0, '本'), ('卵', 10.0, '個'), ('バター', 1.0, '個')]) {
+        await quickAdd.record(ItemInput(
+          name: name,
+          category: 'other',
+          quantity: qty,
+          unit: unit,
+          location: StorageLocation.fridge,
+          expiryDate: today.add(const Duration(days: 7)),
+        ));
+      }
+      return quickAdd;
+    }
+
+    testWidgets('切らしている物・残りわずかな物が出て、「買った」で在庫に入り、取り消せる', (tester) async {
+      final quickAdd = await history();
+      final (backend, _) = await pumpApp(tester, quickAdd: quickAdd, setup: (b) {
+        b.seed('卵', quantity: 2); // 前回 10個 → 残りわずか
+        b.seed('バター'); // 前回と同じ 1個 → 足りている
+      });
+      await tester.tap(find.byTooltip('買い物リスト'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('切らしている物（1）'), findsOneWidget);
+      expect(find.byKey(const ValueKey('shopping-牛乳')), findsOneWidget);
+      expect(find.text('残りわずか（1）'), findsOneWidget);
+      expect(find.text('いま 2個（前回 10個）'), findsOneWidget);
+      expect(find.byKey(const ValueKey('shopping-バター')), findsNothing);
+
+      await tester.tap(find.descendant(
+          of: find.byKey(const ValueKey('shopping-牛乳')), matching: find.text('買った')));
+      await tester.pumpAndSettle();
+      expect(backend.items.where((i) => i['name'] == '牛乳'), hasLength(1));
+      expect(find.text('在庫に入れました'), findsOneWidget);
+      expect(find.textContaining('「牛乳」を在庫に入れました（1本'), findsOneWidget);
+
+      await tester.tap(find.descendant(
+          of: find.byKey(const ValueKey('shopping-牛乳')), matching: find.text('取り消す')));
+      await tester.pumpAndSettle();
+      expect(backend.items.where((i) => i['name'] == '牛乳'), isEmpty);
+      expect(find.text('「牛乳」を買い物リストに戻しました'), findsOneWidget);
+    });
+
+    testWidgets('履歴がないときは案内を出す', (tester) async {
+      await pumpApp(tester, quickAdd: QuickAddStore(MemoryQuickAddStorage()));
+      await tester.tap(find.byTooltip('買い物リスト'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('まだ履歴がありません'), findsOneWidget);
+    });
+  });
+
   group('よく買う物（ワンタップ追加）', () {
     void tallView(WidgetTester tester) {
       tester.view.physicalSize = const Size(1080, 3200);
