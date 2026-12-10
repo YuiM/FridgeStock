@@ -11,6 +11,7 @@ import '../widgets/item_tile.dart';
 import '../widgets/quick_add_bar.dart';
 import 'household_screen.dart';
 import 'item_form_screen.dart';
+import 'shopping_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.store, required this.session, this.quickAdd});
@@ -72,19 +73,32 @@ class _HomeScreenState extends State<HomeScreen> {
     final amount = item.quantity < 1 ? item.quantity : 1.0;
     try {
       final result = await store.consume(item, amount);
-      _showSnack(result == null
-          ? '「${item.name}」を使い切りました'
-          : '「${item.name}」残り ${result.quantityLabel}');
+      // 濡れた手・急いでいるときの押し間違いを戻せるようにする（F-018）
+      _showSnack(
+        result == null
+            ? '「${item.name}」を使い切りました'
+            : '「${item.name}」残り ${result.quantityLabel}',
+        action: SnackBarAction(label: '取り消す', onPressed: () => _undoConsume(item, result)),
+      );
     } on ApiException catch (e) {
       _showSnack(e.message);
     }
   }
 
-  void _showSnack(String message) {
+  Future<void> _undoConsume(Item before, Item? after) async {
+    try {
+      await store.undoConsume(before, after);
+      _showSnack('「${before.name}」を元に戻しました（${before.quantityLabel}）');
+    } on ApiException catch (e) {
+      _showSnack(e.message);
+    }
+  }
+
+  void _showSnack(String message, {SnackBarAction? action}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(SnackBar(content: Text(message), action: action));
   }
 
   @override
@@ -112,6 +126,16 @@ class _HomeScreenState extends State<HomeScreen> {
             icon: Icon(_searching ? Icons.close : Icons.search),
             onPressed: _toggleSearch,
           ),
+          if (widget.quickAdd != null)
+            IconButton(
+              tooltip: '買い物リスト',
+              icon: const Icon(Icons.shopping_cart_outlined),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ShoppingScreen(store: store, quickAdd: widget.quickAdd!),
+                ),
+              ),
+            ),
           IconButton(
             tooltip: '家族',
             icon: const Icon(Icons.group_outlined),

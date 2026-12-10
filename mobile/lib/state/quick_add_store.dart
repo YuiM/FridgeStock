@@ -138,6 +138,9 @@ class QuickAddStore extends ChangeNotifier {
     return list.take(limit).toList();
   }
 
+  /// 覚えている物すべて（買い物リスト用）
+  List<QuickAddTemplate> get all => suggestions(limit: maxEntries);
+
   /// 追加した内容を覚える。取り消し用に、覚える前の状態を返す（初めてなら null）。
   Future<QuickAddTemplate?> record(ItemInput input, {DateTime? now}) async {
     final at = now ?? DateTime.now();
