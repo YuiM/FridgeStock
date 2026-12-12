@@ -25,7 +25,7 @@
 - このフォルダは複数の Claude セッションが同時に使うことがある。そのため
   - ブランチを切り替えるのは `git status --porcelain` が空のときだけ。`git stash` / `git reset` / `git checkout -- .` など他人の変更を消す操作をしない
   - `git add -A` を使わず、自分が変えたファイルだけを指定してコミットする（新規は `git add <パス>`、`git commit -- <パス...>`）
-- 毎日の改善（下の「毎日の改善」）では、ブランチ作成・push・PR 作成は確認なしで行い、`daily/` の PR は CI がすべて合格したらマージしてよい。それ以外の push・マージはユーザーに頼まれたときだけ
+- 毎日の改善（下の「毎日の改善」）では、ブランチ作成・push・PR 作成は確認なしで行い、`daily/` と土曜の振り返りの `weekly/` の PR は CI がすべて合格したらマージしてよい（マージコミット・`--delete-branch`・最新コミットの SHA を確かめてから）。それ以外の push・マージはユーザーに頼まれたときだけ
 - `pubspec.yaml`・`Cargo.toml`・`package.json` を変えるときは、同時に動いているセッションのビルドと衝突し得るので先に知らせる
 
 ### テスト（変えた部分に応じて通す）
@@ -51,5 +51,6 @@
 - 4アプリ共通のやり方で回す：`/Users/yuichiromori/GitApp/CLAUDE.md` と共通スキル `daily-improve`（`/Users/yuichiromori/GitApp/.claude/skills/daily-improve/`）。定期実行 `gitapp-daily-improve` が毎日1回まわす（土曜は週の振り返りとスキルの改善。日程は共通 CLAUDE.md）
 - 次にやることは `docs/backlog.md`、ペルソナ（家族）は `docs/personas.md`
 - テストは、開発 backend（8080）と Web 版（`flutter build web` → 5180）を iPhone シミュレーターの Safari で開いて行う（家族は iPhone のブラウザ版を使っているため、ここがいちばん大事）。Flutter アプリは `fridgestock-app-verify`
+- 無人の回でシミュレーターが起動していない・操作できないときは、内蔵ブラウザ（375px）で同じ通しを行い、シミュレーターは「未検証」と書く。サーバーの起動（`preview_start` が断られたとき）・2台目の端末・日本語の文字切れの確かめ方は `fridgestock-app-verify` の「Web」
 - **家族用サーバー（8090）には書き込まない・止めない**。マージしても家族用サーバーは変わらない。反映（`deploy/home-mac/install.sh`）はユーザーが頼んだときだけ。家族に届けたい変更がたまったら、レポートの「要判断」に書く
 - ユーザーが「Go」と言ったら、`daily-improve` を FridgeStock で1周回す
