@@ -11,8 +11,9 @@ void main() {
   final api = ApiClient();
   final session = SessionStore(api, SharedPrefsTokenStorage());
   final inventory = InventoryStore(api, onUnauthorized: session.signOutLocally);
-  final quickAdd = QuickAddStore(SharedPrefsQuickAddStorage());
-  // 家族を抜けたら、この端末の「よく買う物」の履歴も消す
+  // よく買う物は家族で共有する（F-013）。端末には写しを置く
+  final quickAdd = QuickAddStore(SharedPrefsQuickAddStorage(), remote: ApiQuickAddRemote(api));
+  // 家族を抜けたら、この端末の「よく買う物」の写しも消す
   session.addListener(() {
     if (session.status == SessionStatus.signedOut) quickAdd.clear();
   });

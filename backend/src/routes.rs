@@ -12,6 +12,7 @@ use crate::db;
 use crate::error::{AppError, AppJson, AppResult};
 use crate::household::{self, CreateHousehold, CurrentHousehold, Household, JoinHousehold, Session};
 use crate::models::{ConsumeItem, CreateItem, Item, ListQuery, Summary, UpdateItem};
+use crate::quick_add::{self, ForgetQuery, ImportQuickAdds, QuickAdd, RecordQuickAdd};
 use crate::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -24,6 +25,14 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/items/{id}/consume", post(consume_item))
         .route("/api/summary", get(summary))
+        // よく買う物（家族で共有）
+        .route(
+            "/api/quick-adds",
+            get(list_quick_adds).post(record_quick_add).delete(forget_quick_add),
+        )
+        // 取り消し用。PUT は CORS で許可していないので POST にする
+        .route("/api/quick-adds/restore", post(restore_quick_add))
+        .route("/api/quick-adds/import", post(import_quick_adds))
         // 家族
         .route("/api/households", post(create_household))
         .route("/api/households/join", post(join_household))
@@ -90,6 +99,50 @@ async fn consume_item(
         Some(item) => Json(item).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     })
+}
+
+async fn list_quick_adds(
+    State(state): State<AppState>,
+    hh: CurrentHousehold,
+) -> AppResult<Json<Vec<QuickAdd>>> {
+    Ok(Json(quick_add::list(&state.pool, &hh.id).await?))
+}
+
+/// 追加したことを覚える（回数 +1）
+async fn record_quick_add(
+    State(state): State<AppState>,
+    hh: CurrentHousehold,
+    AppJson(input): AppJson<RecordQuickAdd>,
+) -> AppResult<Json<QuickAdd>> {
+    Ok(Json(quick_add::record(&state.pool, &hh.id, input).await?))
+}
+
+/// 内容をそのまま置く（取り消し用）
+async fn restore_quick_add(
+    State(state): State<AppState>,
+    hh: CurrentHousehold,
+    AppJson(input): AppJson<QuickAdd>,
+) -> AppResult<Json<QuickAdd>> {
+    Ok(Json(quick_add::restore(&state.pool, &hh.id, input).await?))
+}
+
+/// 候補から外す
+async fn forget_quick_add(
+    State(state): State<AppState>,
+    hh: CurrentHousehold,
+    Query(q): Query<ForgetQuery>,
+) -> AppResult<StatusCode> {
+    quick_add::forget(&state.pool, &hh.id, &q.name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// 端末の履歴を家族の履歴に合流させ、合流後の一覧を返す
+async fn import_quick_adds(
+    State(state): State<AppState>,
+    hh: CurrentHousehold,
+    AppJson(input): AppJson<ImportQuickAdds>,
+) -> AppResult<Json<Vec<QuickAdd>>> {
+    Ok(Json(quick_add::import(&state.pool, &hh.id, input).await?))
 }
 
 #[derive(Debug, Deserialize)]

@@ -512,3 +512,166 @@ async fn serves_web_app_files_next_to_the_api() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 家族を作り、2台目の端末として参加して (1台目, 2台目) のトークンを返す
+async fn household_with_two_devices(app: &Router) -> (String, String) {
+    let (_, created) = send_as(app, None, Method::POST, "/api/households", Some(json!({ "name": "森家" }))).await;
+    let owner = created["token"].as_str().unwrap().to_string();
+    let code = created["household"]["invite_code"].as_str().unwrap().to_string();
+    let (_, joined) =
+        send_as(app, None, Method::POST, "/api/households/join", Some(json!({ "invite_code": code }))).await;
+    (owner, joined["token"].as_str().unwrap().to_string())
+}
+
+#[tokio::test]
+async fn quick_adds_are_shared_within_household() {
+    let app = bare_app().await;
+    let (shopper, cook) = household_with_two_devices(&app).await;
+    let milk = json!({ "name": "牛乳", "category": "dairy", "quantity": 1, "unit": "本", "location": "fridge", "expiry_days": 7 });
+
+    // 買い出し担当が2回、料理担当が1回追加する
+    let (status, first) = send_as(&app, Some(&shopper), Method::POST, "/api/quick-adds", Some(milk.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["count"], 1);
+    send_as(&app, Some(&shopper), Method::POST, "/api/quick-adds", Some(milk.clone())).await;
+    let (_, eggs) = send_as(
+        &app,
+        Some(&cook),
+        Method::POST,
+        "/api/quick-adds",
+        Some(json!({ "name": " 卵 ", "quantity": 10, "unit": "個" })),
+    )
+    .await;
+    assert_eq!(eggs["name"], "卵");
+    assert_eq!(eggs["location"], "fridge");
+    assert_eq!(eggs["expiry_days"], Value::Null);
+
+    // 料理担当の端末にも、買い出し担当の物が回数の多い順に出る
+    let (status, list) = send_as(&app, Some(&cook), Method::GET, "/api/quick-adds", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let names: Vec<_> = list.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["牛乳", "卵"]);
+    assert_eq!(list[0]["count"], 2);
+    assert_eq!(list[0]["expiry_days"], 7);
+
+    // 大文字小文字・前後の空白は同じ物として数える
+    send_as(&app, Some(&cook), Method::POST, "/api/quick-adds", Some(json!({ "name": "Coke" }))).await;
+    let (_, coke) = send_as(&app, Some(&cook), Method::POST, "/api/quick-adds", Some(json!({ "name": " coke" }))).await;
+    assert_eq!(coke["count"], 2);
+    assert_eq!(coke["name"], "coke", "名前の表記は最後に追加したもの");
+
+    // ほかの家族からは見えない・消せない
+    let other = new_household(&app, "別の家").await;
+    let (_, list) = send_as(&app, Some(&other), Method::GET, "/api/quick-adds", None).await;
+    assert_eq!(list, json!([]));
+    let (status, _) =
+        send_as(&app, Some(&other), Method::DELETE, "/api/quick-adds?name=%E7%89%9B%E4%B9%B3", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, list) = send_as(&app, Some(&shopper), Method::GET, "/api/quick-adds", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 3);
+
+    // トークンなしは 401
+    let (status, _) = send_as(&app, None, Method::GET, "/api/quick-adds", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn quick_add_undo_forget_and_validation() {
+    let app = test_app().await;
+    let (_, first) = send(&app, Method::POST, "/api/quick-adds", Some(json!({ "name": "豆腐", "unit": "丁" }))).await;
+    send(&app, Method::POST, "/api/quick-adds", Some(json!({ "name": "豆腐", "quantity": 3, "unit": "丁" }))).await;
+
+    // 「取り消す」：前の状態をそのまま置く
+    let (status, restored) = send(&app, Method::POST, "/api/quick-adds/restore", Some(first.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(restored, first);
+    let (_, list) = send(&app, Method::GET, "/api/quick-adds", None).await;
+    assert_eq!(list[0]["count"], 1);
+    assert_eq!(list[0]["quantity"], 1.0);
+
+    // 候補から外す（名前の大文字小文字・空白は問わない。ない物でも成功）
+    let (status, _) = send(&app, Method::DELETE, "/api/quick-adds?name=%20%E8%B1%86%E8%85%90", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, list) = send(&app, Method::GET, "/api/quick-adds", None).await;
+    assert_eq!(list, json!([]));
+    let (status, _) = send(&app, Method::DELETE, "/api/quick-adds?name=x", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    // おかしな値は 400、期限切れの日数は覚えない
+    for bad in [
+        json!({ "name": " " }),
+        json!({ "name": "a".repeat(101) }),
+        json!({ "name": "牛乳", "quantity": 0 }),
+        json!({ "name": "牛乳", "quantity": -1 }),
+        json!({ "name": "牛乳", "unit": "u".repeat(21) }),
+        json!({ "name": "牛乳", "location": "garage" }),
+    ] {
+        let (status, body) = send(&app, Method::POST, "/api/quick-adds", Some(bad.clone())).await;
+        assert!(status.is_client_error(), "{bad} → {status}");
+        assert!(body["error"].is_string());
+    }
+    let (_, t) = send(&app, Method::POST, "/api/quick-adds", Some(json!({ "name": "牛乳", "expiry_days": -3 }))).await;
+    assert_eq!(t["expiry_days"], Value::Null);
+}
+
+#[tokio::test]
+async fn quick_add_import_merges_device_history() {
+    let app = bare_app().await;
+    let (shopper, cook) = household_with_two_devices(&app).await;
+    send_as(&app, Some(&shopper), Method::POST, "/api/quick-adds", Some(json!({ "name": "牛乳", "unit": "本" }))).await;
+
+    // 料理担当の端末に残っていた履歴を合流させる
+    let history = json!({ "items": [
+        { "name": "牛乳", "category": "dairy", "quantity": 2, "unit": "本", "location": "fridge",
+          "expiry_days": 5, "count": 3, "last_used": "2026-12-01T10:00:00Z" },
+        { "name": "納豆", "category": "other", "quantity": 3, "unit": "パック", "location": "fridge",
+          "expiry_days": null, "count": 2, "last_used": "2026-12-02T10:00:00Z" },
+        { "name": "未来", "category": "other", "quantity": 1, "unit": "個", "location": "pantry",
+          "expiry_days": null, "count": 1, "last_used": "2999-01-01T00:00:00Z" },
+        { "name": " ", "category": "other", "quantity": 1, "unit": "個", "location": "fridge",
+          "expiry_days": null, "count": 1, "last_used": "2026-12-02T10:00:00Z" }
+    ]});
+    let (status, list) = send_as(&app, Some(&cook), Method::POST, "/api/quick-adds/import", Some(history)).await;
+    assert_eq!(status, StatusCode::OK);
+    let names: Vec<_> = list.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["牛乳", "納豆", "未来"]);
+    // 回数は足し、内容は最後に使ったほう（サーバーにあった今日の分）
+    assert_eq!(list[0]["count"], 4);
+    assert_eq!(list[0]["quantity"], 1.0);
+    // 未来の日時はいまに直す
+    let future = list[2]["last_used"].as_str().unwrap();
+    assert!(future < "2999", "{future}");
+
+    // 買い出し担当の端末にも出る
+    let (_, shared) = send_as(&app, Some(&shopper), Method::GET, "/api/quick-adds", None).await;
+    assert_eq!(shared, list);
+
+    // 送りすぎは 400
+    let many: Vec<_> = (0..201)
+        .map(|i| json!({ "name": format!("物{i}"), "category": "other", "quantity": 1, "unit": "個",
+                         "location": "fridge", "expiry_days": null, "count": 1, "last_used": "2026-12-01T00:00:00Z" }))
+        .collect();
+    let (status, _) =
+        send_as(&app, Some(&cook), Method::POST, "/api/quick-adds/import", Some(json!({ "items": many }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn quick_adds_keep_at_most_100_and_vanish_with_household() {
+    let app = test_app().await;
+    let items: Vec<_> = (0..150)
+        .map(|i| json!({ "name": format!("物{i:03}"), "category": "other", "quantity": 1, "unit": "個",
+                         "location": "fridge", "expiry_days": null, "count": 1,
+                         "last_used": format!("2026-11-{:02}T{:02}:{:02}:00Z", 1 + i / 60, (i / 60) % 24, i % 60) }))
+        .collect();
+    send(&app, Method::POST, "/api/quick-adds/import", Some(json!({ "items": items[..100].to_vec() }))).await;
+    let (_, list) = send(&app, Method::POST, "/api/quick-adds/import", Some(json!({ "items": items[100..].to_vec() }))).await;
+    let names: Vec<_> = list.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+    assert_eq!(names.len(), 100);
+    // 古く使っていない物（物000〜物049）から忘れる
+    assert!(!names.contains(&"物049".to_string()));
+    assert!(names.contains(&"物050".to_string()));
+
+    let (status, _) = send(&app, Method::DELETE, "/api/household", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}

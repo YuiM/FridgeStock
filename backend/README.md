@@ -90,6 +90,11 @@ INFO 既存の在庫は家族「既存の在庫」にまとめてあります。
 | DELETE 🔒 | `/api/items/{id}` | 削除 → 204 |
 | POST 🔒 | `/api/items/{id}/consume` | `{"amount": n}` だけ減らす。0 になったら削除して 204 |
 | GET 🔒 | `/api/summary?soon_days=3` | 総数・期限切れ数・期限間近数・場所別件数 |
+| GET 🔒 | `/api/quick-adds` | よく買う物（家族で共有）。回数が多い順、家族ごとに最大100件 |
+| POST 🔒 | `/api/quick-adds` | `{"name","category","quantity","unit","location","expiry_days"}` 追加したことを覚える（回数 +1、名前の大文字小文字・前後の空白は同じ物） |
+| POST 🔒 | `/api/quick-adds/restore` | `count`・`last_used` も含めて内容をそのまま置く（取り消し用） |
+| DELETE 🔒 | `/api/quick-adds?name=…` | 候補から外す → 204 |
+| POST 🔒 | `/api/quick-adds/import` | `{"items":[…]}` 端末に残っていた履歴を合流（回数は足す、内容は最後に使ったほう）→ 合流後の一覧 |
 
 ### 一覧のクエリ
 
