@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../api/api_client.dart';
 import '../models/item.dart';
 
 /// よく買う物の1件。前回追加したときの内容と、追加した回数を覚えておく。
@@ -50,7 +51,8 @@ class QuickAddTemplate {
         'location': location.name,
         'expiry_days': expiryDays,
         'count': count,
-        'last_used': lastUsed.toIso8601String(),
+        // サーバー（UTC の日時）に送れるよう UTC で持つ
+        'last_used': lastUsed.toUtc().toIso8601String(),
       };
 
   factory QuickAddTemplate.fromJson(Map<String, dynamic> json) => QuickAddTemplate(
@@ -65,15 +67,23 @@ class QuickAddTemplate {
       );
 }
 
-/// よく買う物の履歴の置き場所（テストで差し替えられるように分ける）
+/// よく買う物の履歴の置き場所（テストで差し替えられるように分ける）。
+/// 家族の履歴（サーバー）の写しと、端末の履歴をサーバーに合流させ終えたかを持つ。
 abstract class QuickAddStorage {
   Future<String?> read();
   Future<void> write(String value);
+
+  /// 端末の履歴を家族の履歴に合流させ終えたか（F-013）
+  Future<bool> isImported();
+  Future<void> markImported();
+
+  /// 履歴と合流済みの印の両方を消す
   Future<void> clear();
 }
 
 class SharedPrefsQuickAddStorage implements QuickAddStorage {
   static const _key = 'quick_add_history';
+  static const _importedKey = 'quick_add_imported';
 
   @override
   Future<String?> read() async => (await SharedPreferences.getInstance()).getString(_key);
@@ -83,25 +93,88 @@ class SharedPrefsQuickAddStorage implements QuickAddStorage {
       (await SharedPreferences.getInstance()).setString(_key, value);
 
   @override
-  Future<void> clear() async => (await SharedPreferences.getInstance()).remove(_key);
+  Future<bool> isImported() async =>
+      (await SharedPreferences.getInstance()).getBool(_importedKey) ?? false;
+
+  @override
+  Future<void> markImported() async =>
+      (await SharedPreferences.getInstance()).setBool(_importedKey, true);
+
+  @override
+  Future<void> clear() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_key);
+    await prefs.remove(_importedKey);
+  }
 }
 
 class MemoryQuickAddStorage implements QuickAddStorage {
   String? value;
+  bool imported = false;
   @override
   Future<String?> read() async => value;
   @override
   Future<void> write(String v) async => value = v;
   @override
-  Future<void> clear() async => value = null;
+  Future<bool> isImported() async => imported;
+  @override
+  Future<void> markImported() async => imported = true;
+  @override
+  Future<void> clear() async {
+    value = null;
+    imported = false;
+  }
 }
 
-/// この端末で追加した食材の履歴から「よく買う物」を出す。
-/// 履歴は端末の中だけに置く（家族を抜けたら消す）。
+/// 家族で共有する「よく買う物」の API（F-013）。テストで差し替えられるように分ける
+abstract class QuickAddRemote {
+  Future<List<QuickAddTemplate>> fetch();
+
+  /// 追加したことを覚える（回数 +1 はサーバーが行う）
+  Future<QuickAddTemplate> record(QuickAddTemplate t);
+
+  /// 内容をそのまま置く（取り消し用）
+  Future<QuickAddTemplate> restore(QuickAddTemplate t);
+  Future<void> forget(String name);
+
+  /// 端末の履歴を合流させ、合流後の家族の一覧を返す
+  Future<List<QuickAddTemplate>> import(List<QuickAddTemplate> local);
+}
+
+class ApiQuickAddRemote implements QuickAddRemote {
+  ApiQuickAddRemote(this.api);
+  final ApiClient api;
+
+  @override
+  Future<List<QuickAddTemplate>> fetch() async => _list(await api.fetchQuickAdds());
+
+  @override
+  Future<QuickAddTemplate> record(QuickAddTemplate t) async =>
+      QuickAddTemplate.fromJson(await api.recordQuickAdd(t.toJson()));
+
+  @override
+  Future<QuickAddTemplate> restore(QuickAddTemplate t) async =>
+      QuickAddTemplate.fromJson(await api.restoreQuickAdd(t.toJson()));
+
+  @override
+  Future<void> forget(String name) => api.forgetQuickAdd(name);
+
+  @override
+  Future<List<QuickAddTemplate>> import(List<QuickAddTemplate> local) async =>
+      _list(await api.importQuickAdds([for (final t in local) t.toJson()]));
+
+  static List<QuickAddTemplate> _list(List<dynamic> raw) =>
+      [for (final e in raw) QuickAddTemplate.fromJson(e as Map<String, dynamic>)];
+}
+
+/// 家族が追加した食材の履歴から「よく買う物」を出す。
+/// 履歴は家族で共有し（[remote]、F-013）、端末には写しを置く（電波が弱くても候補が出る）。
+/// 家族を抜けたら端末の写しを消す。[remote] がない・古いサーバー（404）なら端末の中だけで覚える。
 class QuickAddStore extends ChangeNotifier {
-  QuickAddStore(this.storage);
+  QuickAddStore(this.storage, {this.remote});
 
   final QuickAddStorage storage;
+  final QuickAddRemote? remote;
 
   /// 覚えておく最大件数（古い物から忘れる）
   static const maxEntries = 40;
@@ -109,23 +182,81 @@ class QuickAddStore extends ChangeNotifier {
   final Map<String, QuickAddTemplate> _byKey = {};
   bool _loaded = false;
 
+  /// 端末の履歴を家族の履歴に合流させ終えたか。終わるまでは追加をサーバーに送らない（合流で二重に数えないため）
+  bool _imported = false;
+
+  /// サーバーが「よく買う物」の API を持っていない（古い版）
+  bool _remoteUnsupported = false;
+  Future<void>? _syncing;
+
+  /// 家族の履歴を使っているか
+  bool get _shared => remote != null && !_remoteUnsupported && _imported;
+
   static String keyOf(String name) => name.trim().toLowerCase();
 
+  /// 端末の写しを読み、家族の履歴で最新にする
   Future<void> load() async {
-    if (_loaded) return;
-    _loaded = true;
-    try {
-      final raw = await storage.read();
-      if (raw == null) return;
-      for (final e in jsonDecode(raw) as List) {
-        final t = QuickAddTemplate.fromJson(e as Map<String, dynamic>);
-        _byKey[keyOf(t.name)] = t;
+    if (!_loaded) {
+      _loaded = true;
+      try {
+        _imported = await storage.isImported();
+        final raw = await storage.read();
+        if (raw != null) {
+          for (final e in jsonDecode(raw) as List) {
+            final t = QuickAddTemplate.fromJson(e as Map<String, dynamic>);
+            _byKey[keyOf(t.name)] = t;
+          }
+          notifyListeners();
+        }
+      } catch (_) {
+        // 壊れた履歴は捨てる（候補が出ないだけで、追加はできる）
+        _byKey.clear();
       }
-      notifyListeners();
-    } catch (_) {
-      // 壊れた履歴は捨てる（候補が出ないだけで、追加はできる）
-      _byKey.clear();
     }
+    await refresh();
+  }
+
+  /// 家族の履歴を読み直す（ほかの家族が追加した物も候補に出る）。
+  /// 初回は、この端末に残っている履歴を家族の履歴に合流させる。
+  Future<void> refresh() {
+    if (remote == null || _remoteUnsupported) return Future.value();
+    return _syncing ??= _sync(remote!).whenComplete(() => _syncing = null);
+  }
+
+  Future<void> _sync(QuickAddRemote r) async {
+    try {
+      final List<QuickAddTemplate> list;
+      if (_imported) {
+        list = await r.fetch();
+      } else {
+        final local = _byKey.values.toList();
+        list = local.isEmpty ? await r.fetch() : await r.import(local);
+        _imported = true;
+        await storage.markImported();
+      }
+      _byKey
+        ..clear()
+        ..addEntries(list.map((t) => MapEntry(keyOf(t.name), t)));
+      _trim();
+      await _save();
+    } on ApiException catch (e) {
+      // 古いサーバー（API がない）なら、これまでどおり端末の中だけで覚える
+      if (e.statusCode == 404 || e.statusCode == 405) _remoteUnsupported = true;
+    } catch (_) {
+      // つながらないときは端末の写しで続ける（次の読み込みでやり直す）
+    }
+  }
+
+  /// サーバーへの送信。失敗しても画面は止めない（次の読み込みで家族の履歴に戻る）
+  Future<void> _push(Future<QuickAddTemplate?> Function(QuickAddRemote r) send) async {
+    if (!_shared) return;
+    try {
+      final saved = await send(remote!);
+      if (saved != null) {
+        _byKey[keyOf(saved.name)] = saved;
+        await _save();
+      }
+    } catch (_) {}
   }
 
   /// 追加した回数が多い順、同じなら最近の順
@@ -167,6 +298,9 @@ class QuickAddStore extends ChangeNotifier {
     );
     _trim();
     await _save();
+    final recorded = _byKey[key]!;
+    // 回数はサーバーで数える（ほかの家族の分も足された値が返る）
+    await _push((r) => r.record(recorded));
     return previous;
   }
 
@@ -179,16 +313,29 @@ class QuickAddStore extends ChangeNotifier {
       _byKey[key] = previous;
     }
     await _save();
+    await _push((r) async {
+      if (previous == null) {
+        await r.forget(name);
+        return null;
+      }
+      return r.restore(previous);
+    });
   }
 
-  /// 候補から外す
+  /// 候補から外す（家族みんなの候補から外れる）
   Future<void> forget(String name) async {
     _byKey.remove(keyOf(name));
     await _save();
+    await _push((r) async {
+      await r.forget(name);
+      return null;
+    });
   }
 
-  /// 家族を抜けたとき
+  /// 家族を抜けたとき（端末の写しだけ消す。家族の履歴は残る）
   Future<void> clear() async {
+    _imported = false;
+    _remoteUnsupported = false;
     if (_byKey.isEmpty) {
       await storage.clear();
       return;

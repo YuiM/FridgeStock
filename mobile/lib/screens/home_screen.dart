@@ -153,7 +153,8 @@ class _HomeScreenState extends State<HomeScreen> {
       body: ListenableBuilder(
         listenable: store,
         builder: (context, _) => RefreshIndicator(
-          onRefresh: store.refresh,
+          // 引っぱって更新：在庫と一緒に、家族の「よく買う物」も読み直す
+          onRefresh: () => Future.wait([store.refresh(), widget.quickAdd?.refresh() ?? Future.value()]),
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [

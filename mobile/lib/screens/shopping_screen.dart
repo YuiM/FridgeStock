@@ -150,7 +150,7 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
           child: Text(
-            'この端末で追加したことがある物のうち、家にない物・少ない物です。'
+            '家族が追加したことがある物のうち、家にない物・少ない物です。'
             '「買った」を押すと前回と同じ内容で在庫に入ります。',
             style: textTheme.bodySmall,
           ),

@@ -130,6 +130,27 @@ class ApiClient {
     return body == null ? null : Item.fromJson(body as Map<String, dynamic>);
   }
 
+  // ---------- よく買う物（家族で共有） ----------
+
+  Future<List<dynamic>> fetchQuickAdds() async =>
+      await _send(() => _client.get(_uri('/api/quick-adds'), headers: _headers())) as List<dynamic>;
+
+  Future<Map<String, dynamic>> recordQuickAdd(Map<String, dynamic> template) async =>
+      await _send(() => _client.post(_uri('/api/quick-adds'),
+          headers: _headers(json: true), body: jsonEncode(template))) as Map<String, dynamic>;
+
+  Future<Map<String, dynamic>> restoreQuickAdd(Map<String, dynamic> template) async =>
+      await _send(() => _client.post(_uri('/api/quick-adds/restore'),
+          headers: _headers(json: true), body: jsonEncode(template))) as Map<String, dynamic>;
+
+  Future<void> forgetQuickAdd(String name) async {
+    await _send(() => _client.delete(_uri('/api/quick-adds', {'name': name}), headers: _headers()));
+  }
+
+  Future<List<dynamic>> importQuickAdds(List<Map<String, dynamic>> templates) async =>
+      await _send(() => _client.post(_uri('/api/quick-adds/import'),
+          headers: _headers(json: true), body: jsonEncode({'items': templates}))) as List<dynamic>;
+
   Future<dynamic> _send(Future<http.Response> Function() request) async {
     final http.Response res;
     try {

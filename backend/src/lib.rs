@@ -3,6 +3,7 @@ pub mod db;
 pub mod error;
 pub mod household;
 pub mod models;
+pub mod quick_add;
 pub mod rate_limit;
 pub mod routes;
 

@@ -81,4 +81,32 @@ void main() {
       throwsA(isA<ApiException>().having((e) => e.message, 'message', contains('接続できません'))),
     );
   });
+
+  test('よく買う物の API は CORS で許可したメソッド（GET・POST・DELETE）だけを使う', () async {
+    final requests = <String>[];
+    final t = {
+      'name': '牛乳', 'category': 'dairy', 'quantity': 1, 'unit': '本', 'location': 'fridge',
+      'expiry_days': 7, 'count': 2, 'last_used': '2026-12-01T00:00:00Z',
+    };
+    final api = ApiClient(
+      baseUrl: 'http://test',
+      client: MockClient((req) async {
+        requests.add('${req.method} ${req.url.path}${req.url.hasQuery ? '?${req.url.query}' : ''}');
+        if (req.method == 'DELETE') return http.Response('', 204);
+        return jsonResponse(req.url.path.endsWith('/import') || req.method == 'GET' ? [t] : t);
+      }),
+    );
+    await api.fetchQuickAdds();
+    await api.recordQuickAdd(t);
+    await api.restoreQuickAdd(t);
+    await api.forgetQuickAdd('牛 乳');
+    await api.importQuickAdds([t]);
+    expect(requests, [
+      'GET /api/quick-adds',
+      'POST /api/quick-adds',
+      'POST /api/quick-adds/restore',
+      'DELETE /api/quick-adds?name=%E7%89%9B+%E4%B9%B3',
+      'POST /api/quick-adds/import',
+    ]);
+  });
 }
