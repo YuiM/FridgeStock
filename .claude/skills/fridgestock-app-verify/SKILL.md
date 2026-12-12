@@ -39,7 +39,15 @@ open build/macos/Build/Products/Debug/FridgeStock.app
 
 ### Web
 - `flutter build web` → プレビュー設定 `fridgestock-mobile-web`（`GitApp/.claude/launch.json`、`build/web` を 5180 番で配信）
-- 以前あった「Web だけ場所フィルタの日本語ラベルが切れる」問題は Flutter 3.50 では再現しない（2026-12-05 確認）
+- **無人の回で `preview_start` が断られたら**、Bash の `run_in_background` で起動し、終わったら自分で起動したものだけ止める（`lsof -tiTCP:<ポート> -sTCP:LISTEN` で PID を確かめてから kill。8090 は家族用なので触らない）:
+  - backend: `cd backend && DATABASE_URL=sqlite://$PWD/fridgestock.db ./target/debug/fridgestock-backend`
+  - Web 版: `python3 -m http.server 5180 --bind 127.0.0.1 -d mobile/build/web`
+  - PC 管理画面（F5）: `cd web && npx vite --port 5173 --strictPort --host 127.0.0.1`（DietApp と同時に使わない）
+- 内蔵ブラウザで確かめるときは `resize_window` の mobile（375px）。**古い `main.dart.js` を避けるため URL に毎回ちがうクエリ**（`?v=日付`）を付ける（F-015）
+- **2台目の端末（家族の別の人）**は、別オリジン `http://localhost:5180` を新しいタブで開く（`127.0.0.1:5180` とは保存場所が別なので、別の端末として参加できる）
+- 画面が切り替わった直後のタップは当たらないことがある。画面遷移のあとは 1〜2 秒待ってからスクリーンショットで位置を確かめて押す
+- **日本語の文字切れ（F-008）は、はじめに画面から入ると出ない**（フォントが先に届くため）。確かめるときは、家族に参加したあと**再読み込みしてホームを直接開く**。2026-12-12 時点でチップ（場所・よく買う物）が「す」「牛」と切れ、再読み込み後 8 秒以上ほとんどの文字が豆腐（□）
+- テスト用の家族は最後に消す（画面に「家族を消す」はない＝F-007）。内蔵ブラウザの JavaScript で、家族名が自分の作ったものか確かめてから `DELETE /api/household`（トークンは表示しない）
 
 ## 画面の通し確認（integration_test）
 

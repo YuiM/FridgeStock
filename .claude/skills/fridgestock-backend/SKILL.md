@@ -21,6 +21,7 @@ lsof -iTCP:8080 -sTCP:LISTEN                  # 誰が 8080 を使っている�
 **プレビュー（`preview_start`）経由では起動しない。** 「starting」のまま止まることがある。ターミナルタブで直接動かす:
 
 - `mcp__terminal__run_in_terminal` で `cwd` = `<リポジトリ>/backend`、`title` = `backend`（名前を付けないと後でタブを使い回せない）、コマンド `./target/debug/fridgestock-backend`
+- ターミナルタブが使えない（無人の回など）ときは、Bash の `run_in_background` で `DATABASE_URL=sqlite://$PWD/fridgestock.db ./target/debug/fridgestock-backend > <スクラッチパッド>/backend.log 2>&1`。終わったら自分で起動したこの backend だけ止める（`lsof -tiTCP:8080 -sTCP:LISTEN` で確かめてから）
 - 起動ログに次の 3 行が出れば OK（`read_terminal` で確認）
   - `WARN ... CORS: 全オリジンを許可しています（開発用）` … 開発では正常
   - `INFO ... 招待コード 49BA-1588 で参加できます` … 既存の在庫の家族
