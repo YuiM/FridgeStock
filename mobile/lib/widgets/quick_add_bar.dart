@@ -4,6 +4,7 @@ import '../api/api_client.dart';
 import '../models/item.dart';
 import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
+import 'snack.dart';
 
 /// 「よく買う物」の候補。タップで前回と同じ内容をすぐ追加し、長押しで候補から外す。
 /// ホーム（横に1列）と追加画面（折り返し）の両方で使う。
@@ -41,9 +42,7 @@ class _QuickAddBarState extends State<QuickAddBar> {
 
   void _snack(String message, {SnackBarAction? action}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message), action: action));
+    showAppSnack(context, message, action: action);
   }
 
   Future<void> _add(QuickAddTemplate t) async {

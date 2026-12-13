@@ -6,6 +6,7 @@ import '../models/item.dart';
 import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
 import '../state/shopping_list.dart';
+import '../widgets/snack.dart';
 
 /// 買い物リスト（F-005 段階1）。
 /// 「よく買う物」の履歴と家族の在庫を比べて、切らしている物・残りわずかな物を出す。
@@ -55,9 +56,7 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
 
   void _snack(String message, {SnackBarAction? action}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message), action: action));
+    showAppSnack(context, message, action: action);
   }
 
   Future<void> _buy(ShoppingEntry e) async {

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../api/api_client.dart';
+import '../models/food_guide.dart';
 import '../models/item.dart';
 
 /// 在庫一覧の状態。画面はこれを ListenableBuilder で購読する。
@@ -30,12 +31,17 @@ class InventoryStore extends ChangeNotifier {
     notifyListeners();
     try {
       final results = await Future.wait([
-        api.fetchItems(location: locationFilter, query: query),
+        // 検索は端末で絞る（F-021）：サーバーの検索は文字の部分一致だけで、
+        // 「たまご」で「卵」・「ぎゅうにゅう」で「牛乳」が出ないため。家族の在庫は多くても数百件
+        api.fetchItems(location: locationFilter),
         api.fetchSummary(),
       ]);
       // 古いリクエストの結果で上書きしない
       if (requestId != _requestId) return;
-      items = results[0] as List<Item>;
+      final q = query;
+      items = (results[0] as List<Item>)
+          .where((i) => FoodGuide.matchesQuery(i.name, q))
+          .toList();
       summary = results[1] as InventorySummary;
     } on ApiException catch (e) {
       if (requestId != _requestId) return;

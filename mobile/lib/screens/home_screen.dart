@@ -9,6 +9,7 @@ import '../state/quick_add_store.dart';
 import '../state/session_store.dart';
 import '../widgets/item_tile.dart';
 import '../widgets/quick_add_bar.dart';
+import '../widgets/snack.dart';
 import 'household_screen.dart';
 import 'item_form_screen.dart';
 import 'shopping_screen.dart';
@@ -96,9 +97,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _showSnack(String message, {SnackBarAction? action}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message), action: action));
+    showAppSnack(context, message, action: action);
   }
 
   @override

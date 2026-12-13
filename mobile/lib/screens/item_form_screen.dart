@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_client.dart';
+import '../models/food_guide.dart';
 import '../models/item.dart';
 import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
@@ -33,6 +34,11 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
   DateTime? _expiry;
   bool _saving = false;
 
+  /// 名前から入れた目安（F-023）。家族の履歴（よく買う物）があればそちら、なければ食材の辞書。
+  /// 人が自分で変えた項目は上書きしない。
+  _Guess? _guess;
+  final _touched = <_Field>{};
+
   bool get _isEdit => widget.item != null;
 
   static const _unitSuggestions = ['個', '本', 'パック', '袋', 'g', '枚', '玉'];
@@ -48,7 +54,32 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
     _category = item?.category ?? 'other';
     _location = item?.location ?? StorageLocation.fridge;
     _expiry = item?.expiryDate;
+    if (!_isEdit) _name.addListener(_applyGuess);
   }
+
+  /// 名前が変わったら、カテゴリ・数量・単位・場所・期限の目安を入れ直す（人が変えた項目はそのまま）
+  void _applyGuess() {
+    final name = _name.text;
+    final next = _Guess.of(name, widget.quickAdd);
+    if (next == _guess) return;
+    setState(() {
+      _guess = next;
+      if (!_touched.contains(_Field.category)) _category = next?.category ?? 'other';
+      if (!_touched.contains(_Field.quantity)) {
+        _quantity.text = formatQuantity(next?.quantity ?? 1);
+      }
+      if (!_touched.contains(_Field.unit)) _unit.text = next?.unit ?? '個';
+      if (!_touched.contains(_Field.location)) {
+        _location = next?.location ?? StorageLocation.fridge;
+      }
+      if (!_touched.contains(_Field.expiry)) {
+        final days = next?.days;
+        _expiry = days == null ? null : _today.add(Duration(days: days));
+      }
+    });
+  }
+
+  void _touch(_Field f) => _touched.add(f);
 
   @override
   void dispose() {
@@ -65,6 +96,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
   }
 
   void _stepQuantity(double delta) {
+    _touch(_Field.quantity);
     final current = double.tryParse(_quantity.text) ?? 0;
     final next = (current + delta).clamp(0, 9999).toDouble();
     setState(() => _quantity.text = formatQuantity(next));
@@ -77,7 +109,10 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
       firstDate: _today.subtract(const Duration(days: 365)),
       lastDate: _today.add(const Duration(days: 365 * 5)),
     );
-    if (picked != null) setState(() => _expiry = picked);
+    if (picked != null) {
+      _touch(_Field.expiry);
+      setState(() => _expiry = picked);
+    }
   }
 
   Future<void> _save() async {
@@ -166,18 +201,46 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
               // よく買う物があるときは、キーボードで候補を隠さない
               autofocus: !_isEdit && (widget.quickAdd?.suggestions().isEmpty ?? true),
               decoration: const InputDecoration(labelText: '名前', hintText: '例: 牛乳'),
-              textInputAction: TextInputAction.next,
+              // 目安が入ったら、キーボードの「完了」でそのまま追加できる（下までスクロールしなくてよい）
+              textInputAction: _guess != null ? TextInputAction.done : TextInputAction.next,
+              onFieldSubmitted: (_) {
+                // かなの変換中（「ぎゅうにゅう」を確定する Enter）では追加しない
+                if (_guess != null && !_saving && !_name.value.composing.isValid) _save();
+              },
               validator: (v) => (v == null || v.trim().isEmpty) ? '名前を入力してください' : null,
             ),
+            if (_guess case final g?)
+              Padding(
+                key: const ValueKey('guess-hint'),
+                padding: const EdgeInsets.only(top: 6, left: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.auto_awesome, size: 16, color: Theme.of(context).colorScheme.primary),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '${g.fromHistory ? '前回と同じ' : '目安'}：${g.summary}（変えられます）',
+                        style: textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             const SizedBox(height: 16),
             DropdownButtonFormField<String>(
+              // 目安で値が変わったら作り直す（initialValue は最初の1回しか見ないため）
+              key: ValueKey('category-$_category'),
               initialValue: _category,
               decoration: const InputDecoration(labelText: 'カテゴリ'),
               items: [
                 for (final c in Category.all)
                   DropdownMenuItem(value: c.key, child: Text('${c.emoji}  ${c.label}')),
               ],
-              onChanged: (v) => setState(() => _category = v ?? 'other'),
+              onChanged: (v) {
+                _touch(_Field.category);
+                setState(() => _category = v ?? 'other');
+              },
             ),
             const SizedBox(height: 16),
             Row(
@@ -195,6 +258,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                     textAlign: TextAlign.center,
                     decoration: const InputDecoration(labelText: '数量'),
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    onChanged: (_) => _touch(_Field.quantity),
                     validator: (v) {
                       final q = double.tryParse(v ?? '');
                       if (q == null || q < 0) return '0以上の数値';
@@ -214,6 +278,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                   child: TextFormField(
                     controller: _unit,
                     decoration: const InputDecoration(labelText: '単位'),
+                    onChanged: (_) => _touch(_Field.unit),
                   ),
                 ),
               ],
@@ -226,7 +291,10 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                   ActionChip(
                     label: Text(u),
                     visualDensity: VisualDensity.compact,
-                    onPressed: () => setState(() => _unit.text = u),
+                    onPressed: () {
+                      _touch(_Field.unit);
+                      setState(() => _unit.text = u);
+                    },
                   ),
               ],
             ),
@@ -240,7 +308,10 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                   ButtonSegment(value: l, label: Text(l.label, softWrap: false)),
               ],
               selected: {_location},
-              onSelectionChanged: (s) => setState(() => _location = s.first),
+              onSelectionChanged: (s) {
+                _touch(_Field.location);
+                setState(() => _location = s.first);
+              },
             ),
             const SizedBox(height: 24),
             Text('賞味・消費期限', style: textTheme.labelLarge),
@@ -255,7 +326,10 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                   : IconButton(
                       tooltip: '期限をクリア',
                       icon: const Icon(Icons.clear),
-                      onPressed: () => setState(() => _expiry = null),
+                      onPressed: () {
+                        _touch(_Field.expiry);
+                        setState(() => _expiry = null);
+                      },
                     ),
             ),
             Wrap(
@@ -271,8 +345,10 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                   ActionChip(
                     label: Text(label),
                     visualDensity: VisualDensity.compact,
-                    onPressed: () =>
-                        setState(() => _expiry = _today.add(Duration(days: days))),
+                    onPressed: () {
+                      _touch(_Field.expiry);
+                      setState(() => _expiry = _today.add(Duration(days: days)));
+                    },
                   ),
               ],
             ),
@@ -298,4 +374,68 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
       ),
     );
   }
+}
+
+enum _Field { category, quantity, unit, location, expiry }
+
+/// 名前から引いた目安。家族の履歴（前回と同じ内容）か、食材の辞書（F-023）
+class _Guess {
+  const _Guess({
+    required this.key,
+    required this.fromHistory,
+    required this.category,
+    required this.quantity,
+    required this.unit,
+    required this.location,
+    required this.days,
+  });
+
+  /// 同じ目安かどうかの比較に使う（名前を打ち続けても同じ物なら入れ直さない）
+  final String key;
+  final bool fromHistory;
+  final String category;
+  final double quantity;
+  final String unit;
+  final StorageLocation location;
+  final int? days;
+
+  static _Guess? of(String name, QuickAddStore? quickAdd) {
+    if (name.trim().isEmpty) return null;
+    final t = quickAdd?.find(name);
+    if (t != null) {
+      return _Guess(
+        key: 'history:${QuickAddStore.keyOf(t.name)}:${t.category}:${t.quantity}:${t.unit}:${t.location.name}:${t.expiryDays}',
+        fromHistory: true,
+        category: t.category,
+        quantity: t.quantity,
+        unit: t.unit,
+        location: t.location,
+        days: t.expiryDays,
+      );
+    }
+    final g = FoodGuide.lookup(name);
+    if (g == null) return null;
+    return _Guess(
+      key: 'guide:${g.name}',
+      fromHistory: false,
+      category: g.category,
+      quantity: 1,
+      unit: g.unit,
+      location: g.location,
+      days: g.days,
+    );
+  }
+
+  String get summary => [
+        Category.of(category).label,
+        '${formatQuantity(quantity)}$unit',
+        location.label,
+        days == null ? '期限なし' : expiryDaysLabel(days!),
+      ].join('・');
+
+  @override
+  bool operator ==(Object other) => other is _Guess && other.key == key;
+
+  @override
+  int get hashCode => key.hashCode;
 }
