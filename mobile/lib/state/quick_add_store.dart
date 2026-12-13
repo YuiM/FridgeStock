@@ -272,6 +272,9 @@ class QuickAddStore extends ChangeNotifier {
   /// 覚えている物すべて（買い物リスト用）
   List<QuickAddTemplate> get all => suggestions(limit: maxEntries);
 
+  /// 同じ名前（大文字小文字・前後の空白は区別しない）の履歴。追加画面で、家族が前に入れた内容を目安に使う（F-023）
+  QuickAddTemplate? find(String name) => _byKey[keyOf(name)];
+
   /// 追加した内容を覚える。取り消し用に、覚える前の状態を返す（初めてなら null）。
   Future<QuickAddTemplate?> record(ItemInput input, {DateTime? now}) async {
     final at = now ?? DateTime.now();

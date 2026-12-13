@@ -1,0 +1,255 @@
+import 'item.dart';
+
+/// よく使う食材の目安（F-023）。名前から、カテゴリ・単位・保管場所・期限の目安を引く。
+///
+/// 期限は「買った日から食べきる目安の日数」（null は期限を入れない＝調味料・乾物など）。
+/// あくまで目安なので、追加画面ではそのまま変えられる。家族が実際に入れた値は
+/// 「よく買う物」の履歴（F-013）が覚え、そちらを優先する。
+class FoodGuide {
+  const FoodGuide._(this.names, this.category, this.unit, this.location, this.days);
+
+  /// 名前と読み（最初が表示名）。カタカナはひらがなと同じに扱うので、読みはひらがなだけでよい
+  final List<String> names;
+  final String category;
+  final String unit;
+  final StorageLocation location;
+  final int? days;
+
+  String get name => names.first;
+
+  /// 名前から目安を探す。完全に同じ名前・読みを優先し、なければ名前に含まれるいちばん長い語
+  /// （「低脂肪牛乳」→ 牛乳）。見つからなければ null。
+  static FoodGuide? lookup(String name) {
+    final q = normalizeFoodName(name);
+    if (q.isEmpty) return null;
+    final exact = _index[q];
+    if (exact != null) return exact;
+    FoodGuide? best;
+    var bestLen = 0;
+    for (final MapEntry(:key, :value) in _index.entries) {
+      // 1文字の語（卵・水など）は「水菜」に「水」が含まれるような取り違えが多いので、完全一致だけ
+      if (key.length < 2 || key.length <= bestLen) continue;
+      if (q.contains(key)) {
+        best = value;
+        bestLen = key.length;
+      }
+    }
+    return best;
+  }
+
+  /// 検索語が、この名前の物に当たるか（F-021）。表記ゆれ（ひらがな・カタカナ・全角英数字）と、
+  /// 目安の辞書にある読み（「たまご」→ 卵）で合わせる。
+  static bool matchesQuery(String itemName, String query) {
+    final q = normalizeFoodName(query);
+    if (q.isEmpty) return true;
+    if (normalizeFoodName(itemName).contains(q)) return true;
+    final guide = lookup(itemName);
+    if (guide == null) return false;
+    return guide.names.any((n) => normalizeFoodName(n).contains(q));
+  }
+
+  static final Map<String, FoodGuide> _index = {
+    for (final g in _all)
+      for (final n in g.names) normalizeFoodName(n): g,
+  };
+
+  static List<FoodGuide> get all => _all;
+}
+
+/// 1 → 明日、7 → 1週間後 など、追加画面の期限のチップと同じ言い方
+String expiryDaysLabel(int days) => switch (days) {
+  0 => '今日まで',
+  1 => '明日まで',
+  7 => '1週間後',
+  14 => '2週間後',
+  30 => '1ヶ月後',
+  _ => '$days日後',
+};
+
+/// 名前の比べ方をそろえる：前後と途中の空白を除き、全角英数字を半角に、カタカナをひらがなに、英字を小文字に。
+String normalizeFoodName(String s) {
+  final out = StringBuffer();
+  for (final r in s.runes) {
+    var c = r;
+    if (c == 0x20 || c == 0x3000 || c == 0x09 || c == 0x0A) continue;
+    if (c >= 0xFF01 && c <= 0xFF5E) c -= 0xFEE0; // 全角英数字・記号 → 半角
+    if (c >= 0x30A1 && c <= 0x30F6) c -= 0x60; // カタカナ → ひらがな
+    out.writeCharCode(c);
+  }
+  return out.toString().toLowerCase();
+}
+
+const _fridge = StorageLocation.fridge;
+const _freezer = StorageLocation.freezer;
+const _veg = StorageLocation.vegetable;
+const _pantry = StorageLocation.pantry;
+
+// 期限の日数は、家庭でよく使われる目安（未開封・買った日から）。迷うものは短めにする。
+const _all = <FoodGuide>[
+  // 乳製品
+  FoodGuide._(['牛乳', 'ぎゅうにゅう', 'ミルク'], 'dairy', '本', _fridge, 7),
+  FoodGuide._(['ヨーグルト'], 'dairy', '個', _fridge, 10),
+  FoodGuide._(['チーズ'], 'dairy', '個', _fridge, 30),
+  FoodGuide._(['スライスチーズ'], 'dairy', '枚', _fridge, 30),
+  FoodGuide._(['バター'], 'dairy', '個', _fridge, 60),
+  FoodGuide._(['生クリーム', 'なまくりーむ'], 'dairy', '本', _fridge, 7),
+  // 卵
+  FoodGuide._(['卵', 'たまご', '玉子', 'エッグ'], 'egg', '個', _fridge, 14),
+  FoodGuide._(['うずらの卵', 'うずらのたまご', 'うずら'], 'egg', '個', _fridge, 14),
+  // 肉
+  FoodGuide._(['鶏肉', 'とりにく', 'チキン'], 'meat', 'パック', _fridge, 2),
+  FoodGuide._(['鶏もも肉', 'とりももにく', '鶏もも', 'とりもも'], 'meat', 'パック', _fridge, 2),
+  FoodGuide._(['鶏むね肉', 'とりむねにく', '鶏むね', '鶏胸肉'], 'meat', 'パック', _fridge, 2),
+  FoodGuide._(['ささみ'], 'meat', 'パック', _fridge, 2),
+  FoodGuide._(['手羽先', 'てばさき'], 'meat', 'パック', _fridge, 2),
+  FoodGuide._(['手羽元', 'てばもと'], 'meat', 'パック', _fridge, 2),
+  FoodGuide._(['豚肉', 'ぶたにく', 'ポーク'], 'meat', 'パック', _fridge, 3),
+  FoodGuide._(['豚こま', 'ぶたこま', '豚こま切れ'], 'meat', 'パック', _fridge, 3),
+  FoodGuide._(['豚バラ', 'ぶたばら'], 'meat', 'パック', _fridge, 3),
+  FoodGuide._(['豚ロース', 'ぶたろーす'], 'meat', 'パック', _fridge, 3),
+  FoodGuide._(['牛肉', 'ぎゅうにく', 'ビーフ'], 'meat', 'パック', _fridge, 3),
+  FoodGuide._(['ひき肉', 'ひきにく', '挽き肉', '挽肉', '合いびき肉', 'あいびきにく', '合挽き肉'], 'meat', 'パック', _fridge, 2),
+  FoodGuide._(['ベーコン'], 'meat', 'パック', _fridge, 7),
+  FoodGuide._(['ハム'], 'meat', 'パック', _fridge, 7),
+  FoodGuide._(['ウインナー', 'ウィンナー', 'ソーセージ'], 'meat', '袋', _fridge, 7),
+  // 魚
+  FoodGuide._(['鮭', 'さけ', 'しゃけ', 'サーモン', '塩鮭', 'しおさけ', 'しおじゃけ'], 'fish', 'パック', _fridge, 2),
+  FoodGuide._(['刺身', 'さしみ', 'お刺身'], 'fish', 'パック', _fridge, 1),
+  FoodGuide._(['まぐろ', '鮪'], 'fish', 'パック', _fridge, 1),
+  FoodGuide._(['さば', '鯖'], 'fish', 'パック', _fridge, 2),
+  FoodGuide._(['あじ', '鯵'], 'fish', 'パック', _fridge, 2),
+  FoodGuide._(['いわし', '鰯'], 'fish', 'パック', _fridge, 1),
+  FoodGuide._(['ぶり', '鰤'], 'fish', 'パック', _fridge, 2),
+  FoodGuide._(['たら', '鱈'], 'fish', 'パック', _fridge, 2),
+  FoodGuide._(['えび', '海老'], 'fish', 'パック', _fridge, 2),
+  FoodGuide._(['いか'], 'fish', 'パック', _fridge, 2),
+  FoodGuide._(['しらす'], 'fish', 'パック', _fridge, 3),
+  FoodGuide._(['明太子', 'めんたいこ'], 'fish', 'パック', _fridge, 7),
+  FoodGuide._(['たらこ'], 'fish', 'パック', _fridge, 7),
+  FoodGuide._(['ちくわ', '竹輪'], 'fish', '袋', _fridge, 7),
+  FoodGuide._(['かまぼこ', '蒲鉾'], 'fish', '本', _fridge, 7),
+  // 野菜
+  FoodGuide._(['キャベツ'], 'vegetable', '玉', _veg, 14),
+  FoodGuide._(['レタス'], 'vegetable', '玉', _veg, 5),
+  FoodGuide._(['白菜', 'はくさい'], 'vegetable', '個', _veg, 14),
+  FoodGuide._(['大根', 'だいこん'], 'vegetable', '本', _veg, 10),
+  FoodGuide._(['にんじん', '人参'], 'vegetable', '本', _veg, 14),
+  FoodGuide._(['じゃがいも', 'じゃが芋'], 'vegetable', '個', _pantry, 30),
+  FoodGuide._(['玉ねぎ', 'たまねぎ', '玉葱'], 'vegetable', '個', _pantry, 30),
+  FoodGuide._(['長ねぎ', 'ながねぎ', 'ねぎ', '葱'], 'vegetable', '本', _veg, 7),
+  FoodGuide._(['小ねぎ', 'こねぎ', '万能ねぎ', 'ばんのうねぎ', '青ねぎ'], 'vegetable', '袋', _veg, 5),
+  FoodGuide._(['ほうれん草', 'ほうれんそう'], 'vegetable', '袋', _veg, 3),
+  FoodGuide._(['小松菜', 'こまつな'], 'vegetable', '袋', _veg, 3),
+  FoodGuide._(['水菜', 'みずな'], 'vegetable', '袋', _veg, 3),
+  FoodGuide._(['ブロッコリー'], 'vegetable', '個', _veg, 5),
+  FoodGuide._(['トマト'], 'vegetable', '個', _veg, 7),
+  FoodGuide._(['ミニトマト', 'プチトマト'], 'vegetable', 'パック', _veg, 7),
+  FoodGuide._(['きゅうり', '胡瓜'], 'vegetable', '本', _veg, 5),
+  FoodGuide._(['なす', '茄子'], 'vegetable', '本', _veg, 5),
+  FoodGuide._(['ピーマン'], 'vegetable', '袋', _veg, 7),
+  FoodGuide._(['パプリカ'], 'vegetable', '個', _veg, 7),
+  FoodGuide._(['もやし'], 'vegetable', '袋', _fridge, 2),
+  FoodGuide._(['しめじ'], 'vegetable', 'パック', _fridge, 5),
+  FoodGuide._(['えのき', 'えのきだけ'], 'vegetable', '袋', _fridge, 5),
+  FoodGuide._(['しいたけ', '椎茸'], 'vegetable', 'パック', _fridge, 5),
+  FoodGuide._(['まいたけ', '舞茸'], 'vegetable', 'パック', _fridge, 5),
+  FoodGuide._(['エリンギ'], 'vegetable', 'パック', _fridge, 5),
+  FoodGuide._(['ごぼう', '牛蒡'], 'vegetable', '本', _veg, 7),
+  FoodGuide._(['れんこん', '蓮根'], 'vegetable', '個', _veg, 7),
+  FoodGuide._(['かぼちゃ', '南瓜'], 'vegetable', '個', _pantry, 30),
+  FoodGuide._(['さつまいも', 'さつま芋'], 'vegetable', '本', _pantry, 30),
+  FoodGuide._(['生姜', 'しょうが'], 'vegetable', '個', _veg, 14),
+  FoodGuide._(['にんにく'], 'vegetable', '個', _pantry, 30),
+  FoodGuide._(['大葉', 'おおば', 'しそ'], 'vegetable', '袋', _veg, 5),
+  FoodGuide._(['アボカド'], 'vegetable', '個', _pantry, 4),
+  FoodGuide._(['豆苗', 'とうみょう'], 'vegetable', '袋', _veg, 5),
+  FoodGuide._(['オクラ'], 'vegetable', '袋', _veg, 4),
+  FoodGuide._(['サラダ菜', 'さらだな', 'ベビーリーフ'], 'vegetable', '袋', _veg, 3),
+  // 果物
+  FoodGuide._(['すいか', '西瓜'], 'fruit', '個', _veg, 7),
+  FoodGuide._(['りんご', '林檎'], 'fruit', '個', _veg, 30),
+  FoodGuide._(['バナナ'], 'fruit', '本', _pantry, 5),
+  FoodGuide._(['みかん', '蜜柑'], 'fruit', '個', _pantry, 14),
+  FoodGuide._(['いちご', '苺'], 'fruit', 'パック', _fridge, 3),
+  FoodGuide._(['ぶどう', '葡萄'], 'fruit', 'パック', _fridge, 5),
+  FoodGuide._(['キウイ', 'キウイフルーツ'], 'fruit', '個', _veg, 14),
+  FoodGuide._(['レモン'], 'fruit', '個', _veg, 21),
+  FoodGuide._(['桃', 'ピーチ'], 'fruit', '個', _veg, 3),
+  FoodGuide._(['なし', '梨'], 'fruit', '個', _veg, 7),
+  FoodGuide._(['柿'], 'fruit', '個', _veg, 7),
+  FoodGuide._(['グレープフルーツ'], 'fruit', '個', _veg, 14),
+  // 豆腐・大豆・漬物など
+  FoodGuide._(['豆腐', 'とうふ'], 'other', '丁', _fridge, 5),
+  FoodGuide._(['納豆', 'なっとう'], 'other', 'パック', _fridge, 7),
+  FoodGuide._(['油揚げ', 'あぶらあげ'], 'other', '枚', _fridge, 4),
+  FoodGuide._(['厚揚げ', 'あつあげ'], 'other', '枚', _fridge, 3),
+  FoodGuide._(['こんにゃく', '蒟蒻'], 'other', '枚', _fridge, 30),
+  FoodGuide._(['キムチ'], 'other', 'パック', _fridge, 14),
+  FoodGuide._(['漬物', 'つけもの', 'お漬物'], 'other', 'パック', _fridge, 14),
+  // 主食・パン・麺
+  FoodGuide._(['食パン', 'しょくぱん', 'パン'], 'other', '袋', _pantry, 3),
+  FoodGuide._(['米', 'こめ', 'お米', 'おこめ'], 'other', '袋', _pantry, null),
+  FoodGuide._(['うどん'], 'other', '玉', _fridge, 5),
+  FoodGuide._(['そば', '蕎麦'], 'other', '袋', _fridge, 5),
+  FoodGuide._(['焼きそば', 'やきそば', '中華麺', 'ちゅうかめん'], 'other', '袋', _fridge, 5),
+  FoodGuide._(['パン粉', 'ぱんこ'], 'other', '袋', _pantry, null),
+  FoodGuide._(['のり', '海苔', '焼きのり', '味付けのり', 'あじつけのり'], 'other', '袋', _pantry, null),
+  FoodGuide._(['パスタ', 'スパゲッティ', 'スパゲティ'], 'other', '袋', _pantry, null),
+  FoodGuide._(['餅', 'もち', 'お餅', '切り餅'], 'other', '袋', _pantry, 30),
+  // 惣菜・作り置き
+  FoodGuide._(['惣菜', 'そうざい', 'お惣菜'], 'prepared', 'パック', _fridge, 1),
+  FoodGuide._(['弁当', 'べんとう', 'お弁当'], 'prepared', '個', _fridge, 0),
+  FoodGuide._(['おにぎり', 'おむすび'], 'prepared', '個', _fridge, 0),
+  FoodGuide._(['作り置き', 'つくりおき'], 'prepared', '個', _fridge, 3),
+  FoodGuide._(['カレー'], 'prepared', '個', _fridge, 2),
+  FoodGuide._(['餃子', 'ぎょうざ', 'ギョーザ'], 'prepared', 'パック', _fridge, 2),
+  FoodGuide._(['サラダ'], 'prepared', 'パック', _fridge, 1),
+  FoodGuide._(['プリン'], 'other', '個', _fridge, 5),
+  FoodGuide._(['ゼリー'], 'other', '個', _fridge, 14),
+  // 飲み物
+  FoodGuide._(['お茶', 'おちゃ', '緑茶', 'りょくちゃ'], 'drink', '本', _fridge, 30),
+  FoodGuide._(['麦茶', 'むぎちゃ'], 'drink', '本', _fridge, 30),
+  FoodGuide._(['水', 'みず', 'ミネラルウォーター'], 'drink', '本', _pantry, null),
+  FoodGuide._(['ジュース'], 'drink', '本', _fridge, 7),
+  FoodGuide._(['オレンジジュース'], 'drink', '本', _fridge, 7),
+  FoodGuide._(['りんごジュース', 'アップルジュース'], 'drink', '本', _fridge, 7),
+  FoodGuide._(['野菜ジュース', 'やさいじゅーす'], 'drink', '本', _fridge, 30),
+  FoodGuide._(['豆乳', 'とうにゅう'], 'drink', '本', _fridge, 14),
+  FoodGuide._(['コーラ', '炭酸水', 'たんさんすい', 'サイダー'], 'drink', '本', _pantry, 90),
+  FoodGuide._(['日本酒', 'にほんしゅ', 'お酒', 'おさけ'], 'drink', '本', _pantry, null),
+  FoodGuide._(['ビール'], 'drink', '本', _fridge, 90),
+  FoodGuide._(['缶コーヒー', 'かんこーひー'], 'drink', '本', _pantry, 90),
+  // 調味料
+  FoodGuide._(['醤油', 'しょうゆ', 'しょう油'], 'seasoning', '本', _pantry, null),
+  FoodGuide._(['味噌', 'みそ'], 'seasoning', '個', _fridge, null),
+  FoodGuide._(['マヨネーズ', 'マヨ'], 'seasoning', '本', _fridge, 30),
+  FoodGuide._(['ケチャップ'], 'seasoning', '本', _fridge, 30),
+  FoodGuide._(['ドレッシング'], 'seasoning', '本', _fridge, 30),
+  FoodGuide._(['ソース'], 'seasoning', '本', _pantry, null),
+  FoodGuide._(['めんつゆ', '麺つゆ'], 'seasoning', '本', _fridge, 30),
+  FoodGuide._(['ポン酢', 'ぽんず'], 'seasoning', '本', _fridge, 30),
+  FoodGuide._(['砂糖', 'さとう'], 'seasoning', '袋', _pantry, null),
+  FoodGuide._(['塩', 'しお'], 'seasoning', '袋', _pantry, null),
+  FoodGuide._(['こしょう', '胡椒'], 'seasoning', '本', _pantry, null),
+  FoodGuide._(['みりん', '味醂'], 'seasoning', '本', _pantry, null),
+  FoodGuide._(['酢', 'す', 'お酢'], 'seasoning', '本', _pantry, null),
+  FoodGuide._(['料理酒', 'りょうりしゅ'], 'seasoning', '本', _pantry, null),
+  FoodGuide._(['サラダ油', 'さらだあぶら'], 'seasoning', '本', _pantry, null),
+  FoodGuide._(['ごま油', 'ごまあぶら'], 'seasoning', '本', _pantry, null),
+  FoodGuide._(['オリーブオイル'], 'seasoning', '本', _pantry, null),
+  FoodGuide._(['ジャム'], 'seasoning', '本', _fridge, 30),
+  FoodGuide._(['はちみつ', '蜂蜜'], 'seasoning', '本', _pantry, null),
+  FoodGuide._(['わさび', 'からし', 'チューブ'], 'seasoning', '本', _fridge, 30),
+  FoodGuide._(['コンソメ', 'だし', '出汁', 'ほんだし', '鶏ガラスープの素', 'とりがらすーぷのもと'], 'seasoning', '袋', _pantry, null),
+  // 冷凍食品
+  FoodGuide._(['冷凍食品', 'れいとうしょくひん'], 'frozen', '袋', _freezer, 30),
+  FoodGuide._(['冷凍うどん', 'れいとううどん'], 'frozen', '袋', _freezer, 30),
+  FoodGuide._(['冷凍餃子', 'れいとうぎょうざ'], 'frozen', '袋', _freezer, 30),
+  FoodGuide._(['冷凍ご飯', 'れいとうごはん'], 'frozen', '個', _freezer, 30),
+  FoodGuide._(['冷凍野菜', 'れいとうやさい'], 'frozen', '袋', _freezer, 30),
+  FoodGuide._(['アイス', 'アイスクリーム'], 'frozen', '個', _freezer, null),
+  // お菓子
+  FoodGuide._(['お菓子', 'おかし'], 'other', '袋', _pantry, 30),
+  FoodGuide._(['チョコ', 'チョコレート'], 'other', '個', _pantry, 60),
+  FoodGuide._(['ポテトチップス', 'ポテチ'], 'other', '袋', _pantry, 60),
+];

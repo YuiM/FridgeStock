@@ -241,6 +241,118 @@ void main() {
     expect(find.widgetWithText(ListTile, '卵'), findsOneWidget);
   });
 
+  testWidgets('「取り消す」付きのお知らせは、しばらくすると消える（F-022）', (tester) async {
+    await pumpApp(tester, setup: (b) => b.seed('卵', quantity: 2));
+    await tester.tap(find.byTooltip('使った'));
+    await tester.pumpAndSettle();
+    expect(find.text('取り消す'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 7));
+    await tester.pumpAndSettle();
+    expect(find.text('取り消す'), findsNothing);
+  });
+
+  testWidgets('検索は読み・カタカナでも当たる（F-021）', (tester) async {
+    await pumpApp(tester, setup: (b) {
+      b.seed('卵');
+      b.seed('牛乳');
+    });
+    await tester.tap(find.byTooltip('検索'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'たまご');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.text('卵'), findsOneWidget);
+    expect(find.text('牛乳'), findsNothing);
+  });
+
+  group('名前から目安を入れる（F-023）', () {
+    void tallView(WidgetTester tester) {
+      tester.view.physicalSize = const Size(1080, 3200);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.reset);
+    }
+
+    Future<FakeBackend> openForm(WidgetTester tester, {QuickAddStore? quickAdd}) async {
+      tallView(tester);
+      final (backend, _) = await pumpApp(tester, quickAdd: quickAdd);
+      await tester.tap(find.text('追加'));
+      await tester.pumpAndSettle();
+      return backend;
+    }
+
+    String unitText(WidgetTester tester) =>
+        tester.widget<TextFormField>(find.widgetWithText(TextFormField, '単位')).controller!.text;
+
+    testWidgets('辞書にある名前を打つと、カテゴリ・単位・場所・期限が入り、そのまま追加できる', (tester) async {
+      final backend = await openForm(tester);
+      expect(find.byKey(const ValueKey('guess-hint')), findsNothing);
+      await tester.enterText(find.widgetWithText(TextFormField, '名前'), '牛乳');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('目安：乳製品・1本・冷蔵・1週間後'), findsOneWidget);
+      expect(find.text('🥛  乳製品'), findsOneWidget);
+      expect(unitText(tester), '本');
+
+      // キーボードの「完了」でそのまま追加（下の「追加」まで行かなくてよい）
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      final saved = backend.items.single;
+      expect(saved['name'], '牛乳');
+      expect(saved['category'], 'dairy');
+      expect(saved['unit'], '本');
+      expect(saved['location'], 'fridge');
+      final now = DateTime.now();
+      expect(saved['expiry_date'], formatDate(DateTime(now.year, now.month, now.day + 7)));
+      expect(find.text('「牛乳」を追加しました'), findsOneWidget);
+    });
+
+    testWidgets('知らない名前では「完了」で追加せず、次の項目へ進む', (tester) async {
+      final backend = await openForm(tester);
+      await tester.enterText(find.widgetWithText(TextFormField, '名前'), '謎の食材');
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pumpAndSettle();
+      expect(backend.items, isEmpty);
+      expect(find.text('食材を追加'), findsOneWidget);
+    });
+
+    testWidgets('自分で変えた項目は、名前を打ち直しても上書きしない', (tester) async {
+      await openForm(tester);
+      await tester.enterText(find.widgetWithText(TextFormField, '名前'), '牛乳');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ActionChip, 'パック'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextFormField, '名前'), '卵');
+      await tester.pumpAndSettle();
+      expect(find.text('🥚  卵'), findsOneWidget); // カテゴリは卵に変わる
+      expect(unitText(tester), 'パック'); // 単位は自分で選んだまま
+
+      // 知らない名前にすると、目安で入れた項目だけ元に戻る
+      await tester.enterText(find.widgetWithText(TextFormField, '名前'), '謎の食材');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('guess-hint')), findsNothing);
+      expect(find.text('📦  その他'), findsOneWidget);
+      expect(find.text('期限なし'), findsOneWidget);
+      expect(unitText(tester), 'パック');
+    });
+
+    testWidgets('家族の履歴（よく買う物）があれば、辞書より前回の内容を使う', (tester) async {
+      final quickAdd = QuickAddStore(MemoryQuickAddStorage());
+      final now = DateTime.now();
+      await quickAdd.record(ItemInput(
+        name: '牛乳',
+        category: 'dairy',
+        quantity: 2,
+        unit: 'パック',
+        location: StorageLocation.fridge,
+        expiryDate: DateTime(now.year, now.month, now.day).add(const Duration(days: 10)),
+      ));
+      await openForm(tester, quickAdd: quickAdd);
+      await tester.enterText(find.widgetWithText(TextFormField, '名前'), '牛乳');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('前回と同じ：乳製品・2パック・冷蔵・10日後'), findsOneWidget);
+      expect(unitText(tester), 'パック');
+    });
+  });
+
   group('買い物リスト', () {
     Future<QuickAddStore> history() async {
       final quickAdd = QuickAddStore(MemoryQuickAddStorage());
