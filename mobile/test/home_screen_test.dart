@@ -351,6 +351,52 @@ void main() {
       expect(find.textContaining('前回と同じ：乳製品・2パック・冷蔵・10日後'), findsOneWidget);
       expect(unitText(tester), 'パック');
     });
+    testWidgets('打ち始めると名前の候補が出て、選ぶと目安が入り、その場の「追加」で入る（F-025③）', (tester) async {
+      final backend = await openForm(tester);
+      expect(find.byKey(const ValueKey('name-options')), findsNothing);
+      await tester.enterText(find.widgetWithText(TextFormField, '名前'), 'ぎゅ');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('name-option-牛乳')), findsOneWidget);
+      expect(find.byKey(const ValueKey('name-option-牛肉')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('name-option-牛乳')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextFormField>(find.widgetWithText(TextFormField, '名前')).controller!.text,
+        '牛乳',
+      );
+      expect(find.byKey(const ValueKey('name-options')), findsNothing); // 選んだら候補は消える
+      expect(find.textContaining('目安：乳製品・1本・冷蔵・1週間後'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('guess-add')));
+      await tester.pumpAndSettle();
+      expect(backend.items.single['name'], '牛乳');
+      expect(backend.items.single['unit'], '本');
+      expect(find.text('「牛乳」を追加しました'), findsOneWidget);
+    });
+
+    testWidgets('名前の候補は、家族の履歴にある名前を先に出す', (tester) async {
+      final quickAdd = QuickAddStore(MemoryQuickAddStorage());
+      await quickAdd.record(const ItemInput(
+        name: '低脂肪牛乳',
+        category: 'dairy',
+        quantity: 1,
+        unit: '本',
+        location: StorageLocation.fridge,
+      ));
+      await openForm(tester, quickAdd: quickAdd);
+      await tester.enterText(find.widgetWithText(TextFormField, '名前'), 'ぎゅう');
+      await tester.pumpAndSettle();
+      final chips = tester
+          .widgetList<ActionChip>(find.descendant(
+            of: find.byKey(const ValueKey('name-options')),
+            matching: find.byType(ActionChip),
+          ))
+          .map((c) => (c.key! as ValueKey<String>).value)
+          .toList();
+      expect(chips.first, 'name-option-低脂肪牛乳');
+      expect(chips, contains('name-option-牛乳'));
+    });
   });
 
   group('買い物リスト', () {

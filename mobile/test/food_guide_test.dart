@@ -55,6 +55,37 @@ void main() {
     });
   });
 
+  group('FoodGuide.suggest（名前の候補）', () {
+    List<String> names(String q) => FoodGuide.suggest(q).map((g) => g.name).toList();
+
+    test('読みの頭で候補が出る（「ぎゅ」→ 牛乳・牛肉）', () {
+      expect(names('ぎゅ'), containsAll(['牛乳', '牛肉']));
+      expect(names('ギュ'), containsAll(['牛乳', '牛肉']));
+      expect(names('たま'), containsAll(['卵', '玉ねぎ']));
+    });
+
+    test('別の物の名前で候補を出さない（「とり」でコンソメ、「から」でわさびを出さない）', () {
+      expect(names('とり'), containsAll(['鶏肉', '鶏もも肉', '鶏ガラスープの素']));
+      expect(names('とり'), isNot(contains('コンソメ')));
+      expect(names('から'), contains('からし'));
+      expect(names('から'), isNot(contains('わさび')));
+    });
+
+    test('頭が合うものを先に、2文字以上なら途中に含むものも後ろに出す', () {
+      final r = names('にく');
+      expect(r, isNotEmpty);
+      expect(r, contains('鶏肉'));
+      expect(names('ちー').first, 'チーズ');
+    });
+
+    test('打ち終えた名前そのものは出さない・空や知らない語は空・件数の上限', () {
+      expect(names('牛乳'), isNot(contains('牛乳')));
+      expect(names(''), isEmpty);
+      expect(names('ゞゞ'), isEmpty);
+      expect(FoodGuide.suggest('れ', limit: 3).length, lessThanOrEqualTo(3));
+    });
+  });
+
   group('FoodGuide.matchesQuery（検索の表記ゆれ）', () {
     test('読み・カタカナ・部分一致で当たる', () {
       expect(FoodGuide.matchesQuery('卵', 'たまご'), isTrue);

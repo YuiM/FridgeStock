@@ -101,7 +101,7 @@ class _QuickAddBarState extends State<QuickAddBar> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('「${t.name}」を候補から外しますか？'),
-        content: const Text('よく買う物に出なくなります。在庫はそのままです。'),
+        content: const Text('家族みんなの「よく買う物」と買い物リストに出なくなります。在庫はそのままです。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
