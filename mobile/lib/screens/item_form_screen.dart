@@ -61,7 +61,10 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
   void _applyGuess() {
     final name = _name.text;
     final next = _Guess.of(name, widget.quickAdd);
-    if (next == _guess) return;
+    if (next == _guess) {
+      setState(() {}); // 名前の候補（F-025③）は打つたびに出し直す
+      return;
+    }
     setState(() {
       _guess = next;
       if (!_touched.contains(_Field.category)) _category = next?.category ?? 'other';
@@ -80,6 +83,41 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
   }
 
   void _touch(_Field f) => _touched.add(f);
+
+  /// 入力中の名前の候補（F-025③）。家族の履歴（よく買う物）を先に、続けて食材の辞書から。
+  /// 「ぎゅ」→ 牛乳・牛肉。打ち終えた名前そのものは出さない。
+  List<_NameOption> _nameOptions() {
+    if (_isEdit) return const [];
+    final q = normalizeFoodName(_name.text);
+    if (q.isEmpty) return const [];
+    const limit = 6;
+    final options = <_NameOption>[];
+    final seen = <String>{q};
+    bool startsWithQ(String n) => normalizeFoodName(n).startsWith(q);
+    for (final t in widget.quickAdd?.all ?? const <QuickAddTemplate>[]) {
+      final key = normalizeFoodName(t.name);
+      if (seen.contains(key)) continue;
+      final guide = FoodGuide.lookup(t.name);
+      if (startsWithQ(t.name) || (guide?.names.any(startsWithQ) ?? false)) {
+        seen.add(key);
+        options.add(_NameOption(t.name, t.category));
+        if (options.length >= 3) break; // 辞書の候補も見えるように、履歴は3件まで
+      }
+    }
+    for (final g in FoodGuide.suggest(_name.text, limit: limit + options.length)) {
+      if (options.length >= limit) break;
+      if (!seen.add(normalizeFoodName(g.name))) continue;
+      options.add(_NameOption(g.name, g.category));
+    }
+    return options;
+  }
+
+  void _pickName(String name) {
+    _name.value = TextEditingValue(
+      text: name,
+      selection: TextSelection.collapsed(offset: name.length),
+    );
+  }
 
   @override
   void dispose() {
@@ -209,12 +247,31 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
               },
               validator: (v) => (v == null || v.trim().isEmpty) ? '名前を入力してください' : null,
             ),
+            if (_nameOptions() case final options when options.isNotEmpty)
+              Padding(
+                key: const ValueKey('name-options'),
+                padding: const EdgeInsets.only(top: 8),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final o in options)
+                      ActionChip(
+                        key: ValueKey('name-option-${o.name}'),
+                        avatar: Text(Category.of(o.category).emoji),
+                        label: Text(o.name),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _saving ? null : () => _pickName(o.name),
+                      ),
+                  ],
+                ),
+              ),
             if (_guess case final g?)
               Padding(
                 key: const ValueKey('guess-hint'),
                 padding: const EdgeInsets.only(top: 6, left: 4),
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     Icon(Icons.auto_awesome, size: 16, color: Theme.of(context).colorScheme.primary),
                     const SizedBox(width: 6),
@@ -223,6 +280,17 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                         '${g.fromHistory ? '前回と同じ' : '目安'}：${g.summary}（変えられます）',
                         style: textTheme.bodySmall,
                       ),
+                    ),
+                    // 目安のままでよければ、下までスクロールせずに追加できる
+                    const SizedBox(width: 8),
+                    FilledButton.tonal(
+                      key: const ValueKey('guess-add'),
+                      onPressed: _saving ? null : _save,
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        minimumSize: const Size(64, 40),
+                      ),
+                      child: const Text('追加'),
                     ),
                   ],
                 ),
@@ -377,6 +445,13 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
 }
 
 enum _Field { category, quantity, unit, location, expiry }
+
+/// 名前の候補（F-025③）
+class _NameOption {
+  const _NameOption(this.name, this.category);
+  final String name;
+  final String category;
+}
 
 /// 名前から引いた目安。家族の履歴（前回と同じ内容）か、食材の辞書（F-023）
 class _Guess {
