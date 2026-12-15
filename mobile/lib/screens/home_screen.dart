@@ -63,10 +63,37 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openForm([Item? item]) async {
-    final message = await Navigator.of(context).push<String>(
+    final result = await Navigator.of(context).push<Object>(
       MaterialPageRoute(builder: (_) => ItemFormScreen(store: store, item: item, quickAdd: widget.quickAdd)),
     );
-    if (message != null && mounted) _showSnack(message);
+    if (!mounted) return;
+    if (result is DiscardRequest && item != null) {
+      await _discard(item);
+    } else if (result is String) {
+      _showSnack(result);
+    }
+  }
+
+  /// 捨てた（F-004）。使い切ったのとは別に数え、押し間違いは取り消せる
+  Future<void> _discard(Item item) async {
+    try {
+      final outcome = await store.discard(item);
+      _showSnack(
+        '「${item.name}」を捨てた物に記録しました（${item.quantityLabel}）',
+        action: SnackBarAction(label: '取り消す', onPressed: () => _undoDiscard(item, outcome)),
+      );
+    } on ApiException catch (e) {
+      _showSnack(e.message);
+    }
+  }
+
+  Future<void> _undoDiscard(Item before, DiscardOutcome outcome) async {
+    try {
+      await store.undoDiscard(before, outcome);
+      _showSnack('「${before.name}」を元に戻しました（${before.quantityLabel}）');
+    } on ApiException catch (e) {
+      _showSnack(e.message);
+    }
   }
 
   Future<void> _consume(Item item) async {
@@ -158,6 +185,8 @@ class _HomeScreenState extends State<HomeScreen> {
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverToBoxAdapter(child: _SummaryRow(summary: store.summary)),
+              if (store.discards?.label case final label?)
+                SliverToBoxAdapter(child: _DiscardRow(label: label)),
               SliverToBoxAdapter(
                 child: _LocationFilter(
                   selected: store.locationFilter,
@@ -221,6 +250,7 @@ class _HomeScreenState extends State<HomeScreen> {
             today: today,
             onTap: () => _openForm(item),
             onConsume: () => _consume(item),
+            onDiscard: () => _discard(item),
           );
         },
       ),
@@ -246,6 +276,30 @@ class _SummaryRow extends StatelessWidget {
           _SummaryCard(label: '3日以内', value: s?.expiringSoon, color: Colors.orange.shade800),
           const SizedBox(width: 8),
           _SummaryCard(label: '期限切れ', value: s?.expired, color: scheme.error),
+        ],
+      ),
+    );
+  }
+}
+
+/// この30日で捨てた物（F-004）。家族みんなが「何をよく捨てるか」に気づけるように
+class _DiscardRow extends StatelessWidget {
+  const _DiscardRow({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      key: const ValueKey('discard-summary'),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.delete_sweep_outlined, size: 18, color: scheme.error),
+          const SizedBox(width: 6),
+          Expanded(child: Text(label, style: Theme.of(context).textTheme.bodyMedium)),
         ],
       ),
     );

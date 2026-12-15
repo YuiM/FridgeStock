@@ -118,4 +118,22 @@ void main() {
       expect(isSameStock(item, input(name: '低脂肪牛乳')), isFalse);
     });
   });
+
+  group('DiscardSummary（F-004）', () {
+    test('捨てていなければ表示しない', () {
+      final d = DiscardSummary.fromJson({'days': 30, 'count': 0, 'top': []});
+      expect(d.label, isNull);
+    });
+    test('回数とよく捨てる物を1行に', () {
+      final d = DiscardSummary.fromJson({
+        'days': 30,
+        'count': 3,
+        'top': [
+          {'name': '牛乳', 'times': 2},
+          {'name': '豆腐', 'times': 1},
+        ],
+      });
+      expect(d.label, 'この30日で捨てた物：3回（牛乳 ×2・豆腐）');
+    });
+  });
 }

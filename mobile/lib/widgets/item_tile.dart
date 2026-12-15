@@ -16,12 +16,16 @@ class ItemTile extends StatelessWidget {
     required this.today,
     required this.onTap,
     required this.onConsume,
+    this.onDiscard,
   });
 
   final Item item;
   final DateTime today;
   final VoidCallback onTap;
   final VoidCallback onConsume;
+
+  /// 「捨てた」（F-004）。期限切れの物だけ行に出す（ほかは編集画面から）
+  final VoidCallback? onDiscard;
 
   @override
   Widget build(BuildContext context) {
@@ -53,6 +57,17 @@ class ItemTile extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           _ExpiryBadge(label: item.expiryLabel(today), color: color, status: status),
+          if (onDiscard != null && status == ExpiryStatus.expired)
+            TextButton(
+              key: ValueKey('discard-${item.id}'),
+              style: TextButton.styleFrom(
+                foregroundColor: scheme.error,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(48, 48),
+              ),
+              onPressed: onDiscard,
+              child: const Text('捨てた'),
+            ),
           IconButton(
             tooltip: '使った',
             icon: const Icon(Icons.remove_circle_outline),

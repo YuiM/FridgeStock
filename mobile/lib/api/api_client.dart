@@ -130,6 +130,31 @@ class ApiClient {
     return body == null ? null : Item.fromJson(body as Map<String, dynamic>);
   }
 
+  // ---------- 捨てた物（F-004） ----------
+
+  /// 捨てる（[amount] を省略すると残り全部）。在庫が残れば `item`、捨てた記録の id を `discardId` に
+  Future<({Item? item, String discardId})> discardItem(String id, {double? amount}) async {
+    final body = await _send(() => _client.post(_uri('/api/items/$id/discard'),
+        headers: _headers(json: true), body: jsonEncode({'amount': ?amount}))) as Map<String, dynamic>;
+    final item = body['item'];
+    return (
+      item: item == null ? null : Item.fromJson(item as Map<String, dynamic>),
+      discardId: (body['discard'] as Map<String, dynamic>)['id'] as String,
+    );
+  }
+
+  /// 捨てた記録を消す（取り消し用）
+  Future<void> deleteDiscard(String discardId) async {
+    await _send(() => _client.delete(_uri('/api/discards/$discardId'), headers: _headers()));
+  }
+
+  Future<DiscardSummary> fetchDiscardSummary({int days = 30}) async {
+    final body = await _send(() => _client.get(
+        _uri('/api/discards/summary', {'days': '$days'}),
+        headers: _headers()));
+    return DiscardSummary.fromJson(body as Map<String, dynamic>);
+  }
+
   // ---------- よく買う物（家族で共有） ----------
 
   Future<List<dynamic>> fetchQuickAdds() async =>

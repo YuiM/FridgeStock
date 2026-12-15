@@ -156,6 +156,35 @@ class InventorySummary {
       );
 }
 
+/// この N 日で捨てた物（F-004）
+class DiscardSummary {
+  const DiscardSummary({required this.days, required this.count, required this.top});
+
+  final int days;
+
+  /// 捨てた回数
+  final int count;
+
+  /// よく捨てる物（回数の多い順）
+  final List<({String name, int times})> top;
+
+  factory DiscardSummary.fromJson(Map<String, dynamic> json) => DiscardSummary(
+        days: json['days'] as int,
+        count: json['count'] as int,
+        top: [
+          for (final t in (json['top'] as List? ?? const []))
+            (name: (t as Map<String, dynamic>)['name'] as String, times: t['times'] as int),
+        ],
+      );
+
+  /// ホームに出す1行。捨てていなければ null
+  String? get label {
+    if (count == 0) return null;
+    final names = top.map((t) => t.times > 1 ? '${t.name} ×${t.times}' : t.name).join('・');
+    return 'この$days日で捨てた物：$count回${names.isEmpty ? '' : '（$names）'}';
+  }
+}
+
 DateTime? parseDate(String? s) {
   if (s == null || s.isEmpty) return null;
   final p = s.split('-').map(int.parse).toList();

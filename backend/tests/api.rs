@@ -675,3 +675,105 @@ async fn quick_adds_keep_at_most_100_and_vanish_with_household() {
     let (status, _) = send(&app, Method::DELETE, "/api/household", None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
+
+#[tokio::test]
+async fn discard_is_counted_separately_from_consume() {
+    let app = bare_app().await;
+    let (a, b) = household_with_two_devices(&app).await;
+    let (_, milk) = send_as(
+        &app,
+        Some(&a),
+        Method::POST,
+        "/api/items",
+        Some(json!({ "name": "牛乳", "quantity": 2, "unit": "本", "category": "dairy", "expiry_date": days_from_today(-1) })),
+    )
+    .await;
+    let milk_id = milk["id"].as_str().unwrap().to_string();
+    let (_, tofu) = send_as(&app, Some(&a), Method::POST, "/api/items", Some(json!({ "name": "豆腐", "quantity": 1 }))).await;
+    let tofu_id = tofu["id"].as_str().unwrap().to_string();
+    let (_, egg) = send_as(&app, Some(&a), Method::POST, "/api/items", Some(json!({ "name": "卵", "quantity": 1 }))).await;
+    let egg_id = egg["id"].as_str().unwrap().to_string();
+
+    // 量を指定すると減らすだけ
+    let (status, out) =
+        send_as(&app, Some(&b), Method::POST, &format!("/api/items/{milk_id}/discard"), Some(json!({ "amount": 1 }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(out["item"]["quantity"], 1.0);
+    assert_eq!(out["discard"]["name"], "牛乳");
+    assert_eq!(out["discard"]["quantity"], 1.0);
+    assert_eq!(out["discard"]["unit"], "本");
+    assert_eq!(out["discard"]["expiry_date"], days_from_today(-1));
+
+    // 省略すると残り全部を捨て、在庫から消える
+    let (status, out) =
+        send_as(&app, Some(&a), Method::POST, &format!("/api/items/{milk_id}/discard"), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(out["item"].is_null());
+    assert_eq!(out["discard"]["quantity"], 1.0);
+    let (status, _) = send_as(&app, Some(&a), Method::GET, &format!("/api/items/{milk_id}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 豆腐は捨てて、取り消す（記録だけ消す。在庫の戻しはアプリ）
+    let (_, out) = send_as(&app, Some(&a), Method::POST, &format!("/api/items/{tofu_id}/discard"), Some(json!({}))).await;
+    let tofu_discard = out["discard"]["id"].as_str().unwrap().to_string();
+    let (status, _) = send_as(&app, Some(&b), Method::DELETE, &format!("/api/discards/{tofu_discard}"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send_as(&app, Some(&b), Method::DELETE, &format!("/api/discards/{tofu_discard}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 使い切ったのは数えない
+    let (status, _) =
+        send_as(&app, Some(&a), Method::POST, &format!("/api/items/{egg_id}/consume"), Some(json!({ "amount": 1 }))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, sum) = send_as(&app, Some(&b), Method::GET, "/api/discards/summary", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sum["days"], 30);
+    assert_eq!(sum["count"], 2);
+    assert_eq!(sum["top"], json!([{ "name": "牛乳", "times": 2 }]));
+
+    // おかしな量は 400、ない在庫は 404
+    let (status, _) =
+        send_as(&app, Some(&a), Method::POST, "/api/items/nope/discard", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, n) = send_as(&app, Some(&a), Method::POST, "/api/items", Some(json!({ "name": "納豆" }))).await;
+    let natto = n["id"].as_str().unwrap().to_string();
+    let (status, _) =
+        send_as(&app, Some(&a), Method::POST, &format!("/api/items/{natto}/discard"), Some(json!({ "amount": -1 }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn discards_are_isolated_and_vanish_with_household() {
+    let app = bare_app().await;
+    let mine = new_household(&app, "うち").await;
+    let other = new_household(&app, "よそ").await;
+    let (_, item) = send_as(&app, Some(&mine), Method::POST, "/api/items", Some(json!({ "name": "キャベツ" }))).await;
+    let id = item["id"].as_str().unwrap().to_string();
+
+    // よその家族の在庫は捨てられない
+    let (status, _) = send_as(&app, Some(&other), Method::POST, &format!("/api/items/{id}/discard"), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (_, out) = send_as(&app, Some(&mine), Method::POST, &format!("/api/items/{id}/discard"), Some(json!({}))).await;
+    let discard_id = out["discard"]["id"].as_str().unwrap().to_string();
+
+    // よその家族からは見えず、消せない
+    let (_, sum) = send_as(&app, Some(&other), Method::GET, "/api/discards/summary", None).await;
+    assert_eq!(sum["count"], 0);
+    let (status, _) = send_as(&app, Some(&other), Method::DELETE, &format!("/api/discards/{discard_id}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // トークンなしは 401
+    let (status, _) = send_as(&app, None, Method::GET, "/api/discards/summary", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (_, sum) = send_as(&app, Some(&mine), Method::GET, "/api/discards/summary?days=7", None).await;
+    assert_eq!(sum["days"], 7);
+    assert_eq!(sum["count"], 1);
+
+    // 家族を消すと記録も消える（作り直した家族に残らない）
+    let (status, _) = send_as(&app, Some(&mine), Method::DELETE, "/api/household", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send_as(&app, Some(&other), Method::DELETE, &format!("/api/discards/{discard_id}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
