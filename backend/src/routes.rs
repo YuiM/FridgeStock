@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::db;
+use crate::discard::{self, DiscardItem, DiscardOutcome, DiscardSummary};
 use crate::error::{AppError, AppJson, AppResult};
 use crate::household::{self, CreateHousehold, CurrentHousehold, Household, JoinHousehold, Session};
 use crate::models::{ConsumeItem, CreateItem, Item, ListQuery, Summary, UpdateItem};
@@ -24,6 +25,10 @@ pub fn router() -> Router<AppState> {
             get(get_item).patch(update_item).delete(delete_item),
         )
         .route("/api/items/{id}/consume", post(consume_item))
+        // 捨てた（F-004）。使い切ったのとは分けて数える
+        .route("/api/items/{id}/discard", post(discard_item))
+        .route("/api/discards/summary", get(discard_summary))
+        .route("/api/discards/{id}", axum::routing::delete(delete_discard))
         .route("/api/summary", get(summary))
         // よく買う物（家族で共有）
         .route(
@@ -99,6 +104,35 @@ async fn consume_item(
         Some(item) => Json(item).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     })
+}
+
+/// 捨てる（量を省略すると全部）。在庫と捨てた記録を返す
+async fn discard_item(
+    State(state): State<AppState>,
+    hh: CurrentHousehold,
+    Path(id): Path<String>,
+    AppJson(input): AppJson<DiscardItem>,
+) -> AppResult<Json<DiscardOutcome>> {
+    Ok(Json(discard::discard(&state.pool, &hh.id, &id, input).await?))
+}
+
+/// 捨てた記録を消す（「取り消す」用。在庫の戻しはアプリが行う）
+async fn delete_discard(
+    State(state): State<AppState>,
+    hh: CurrentHousehold,
+    Path(id): Path<String>,
+) -> AppResult<StatusCode> {
+    discard::delete(&state.pool, &hh.id, &id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// この N 日（既定 30 日）で捨てた回数と、よく捨てる物
+async fn discard_summary(
+    State(state): State<AppState>,
+    hh: CurrentHousehold,
+    Query(q): Query<discard::SummaryQuery>,
+) -> AppResult<Json<DiscardSummary>> {
+    Ok(Json(discard::summary(&state.pool, &hh.id, q.days.unwrap_or(30)).await?))
 }
 
 async fn list_quick_adds(

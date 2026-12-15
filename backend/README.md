@@ -89,6 +89,9 @@ INFO 既存の在庫は家族「既存の在庫」にまとめてあります。
 | PATCH 🔒 | `/api/items/{id}` | 部分更新 |
 | DELETE 🔒 | `/api/items/{id}` | 削除 → 204 |
 | POST 🔒 | `/api/items/{id}/consume` | `{"amount": n}` だけ減らす。0 になったら削除して 204 |
+| POST 🔒 | `/api/items/{id}/discard` | 捨てた（F-004）。`{"amount": n}`（省略で残り全部）だけ減らし、捨てた記録を残す → `{"item": 在庫 or null, "discard": 記録}` |
+| DELETE 🔒 | `/api/discards/{id}` | 捨てた記録を消す（取り消し用。在庫の戻しはアプリ）→ 204 |
+| GET 🔒 | `/api/discards/summary?days=30` | この N 日（1〜365、既定 30）で捨てた回数と、よく捨てる物（最大5件）→ `{"days","count","top":[{"name","times"}]}` |
 | GET 🔒 | `/api/summary?soon_days=3` | 総数・期限切れ数・期限間近数・場所別件数 |
 | GET 🔒 | `/api/quick-adds` | よく買う物（家族で共有）。回数が多い順、家族ごとに最大100件 |
 | POST 🔒 | `/api/quick-adds` | `{"name","category","quantity","unit","location","expiry_days"}` 追加したことを覚える（回数 +1、名前の大文字小文字・前後の空白は同じ物） |

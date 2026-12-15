@@ -1,5 +1,6 @@
 pub mod cors;
 pub mod db;
+pub mod discard;
 pub mod error;
 pub mod household;
 pub mod models;

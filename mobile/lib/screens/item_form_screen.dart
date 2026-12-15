@@ -7,7 +7,13 @@ import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
 import '../widgets/quick_add_bar.dart';
 
+/// 編集画面で「捨てた」を押したときに返す（捨てる処理と取り消しはホームが行う）
+class DiscardRequest {
+  const DiscardRequest();
+}
+
 /// 追加・編集画面。保存・削除に成功したらスナックバー用のメッセージを返して閉じる。
+/// 「捨てた」を押したら [DiscardRequest] を返して閉じる。
 class ItemFormScreen extends StatefulWidget {
   const ItemFormScreen({super.key, required this.store, this.item, this.quickAdd});
 
@@ -188,7 +194,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('削除しますか？'),
-        content: Text('「${item.name}」を在庫から削除します。'),
+        content: Text('「${item.name}」を在庫から削除します。\n傷んだ・期限切れで捨てたときは、編集画面の下の「捨てた」を押すと、捨てた物として数えます。'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('キャンセル')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('削除')),
@@ -437,6 +443,20 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
               label: Text(_isEdit ? '保存' : '追加'),
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
             ),
+            if (_isEdit) ...[
+              const SizedBox(height: 12),
+              // 使い切ったのではなく、傷んだ・期限切れで捨てた（F-004）。食品ロスとして数える
+              OutlinedButton.icon(
+                key: const ValueKey('discard-button'),
+                onPressed: _saving ? null : () => Navigator.of(context).pop(const DiscardRequest()),
+                icon: const Icon(Icons.delete_sweep_outlined),
+                label: const Text('捨てた（傷んだ・期限切れ）'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ],
           ],
         ),
       ),

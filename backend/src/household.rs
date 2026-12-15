@@ -189,6 +189,10 @@ pub async fn delete(pool: &SqlitePool, id: &str) -> AppResult<()> {
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM discards WHERE household_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM households WHERE id = ?")
         .bind(id)
         .execute(&mut *tx)

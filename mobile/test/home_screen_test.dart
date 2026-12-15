@@ -17,6 +17,9 @@ class FakeBackend {
   int _seq = 0;
   int patchCount = 0;
 
+  /// 捨てた記録（F-004）。null にすると捨てた物の API がない古いサーバーを真似る
+  List<Map<String, dynamic>>? discards = [];
+
   /// 有効なトークン（家族参加済みの端末）
   final tokens = <String>{};
   String inviteCode = 'ABCD-EFGH';
@@ -88,6 +91,30 @@ class FakeBackend {
           }
           return _json(item);
         }
+        final discard = RegExp(r'^/api/items/(\w+)/discard$').firstMatch(path);
+        if (req.method == 'POST' && discard != null && discards != null) {
+          final item = items.firstWhere((i) => i['id'] == discard.group(1));
+          final record = {'id': 'd${++_seq}', 'name': item['name'], 'quantity': item['quantity']};
+          discards!.add(record);
+          items.remove(item);
+          return _json({'item': null, 'discard': record});
+        }
+        final delDiscard = RegExp(r'^/api/discards/(\w+)$').firstMatch(path);
+        if (req.method == 'DELETE' && delDiscard != null && discards != null) {
+          discards!.removeWhere((d) => d['id'] == delDiscard.group(1));
+          return http.Response('', 204);
+        }
+        if (req.method == 'GET' && path == '/api/discards/summary' && discards != null) {
+          final counts = <String, int>{};
+          for (final d in discards!) {
+            counts[d['name'] as String] = (counts[d['name']] ?? 0) + 1;
+          }
+          return _json({
+            'days': 30,
+            'count': discards!.length,
+            'top': [for (final e in counts.entries) {'name': e.key, 'times': e.value}],
+          });
+        }
         return http.Response('not found', 404);
       });
 
@@ -104,14 +131,14 @@ class FakeBackend {
     return {'household': _household(), 'token': token};
   }
 
-  void seed(String name, {String location = 'fridge', num quantity = 1}) => items.add({
+  void seed(String name, {String location = 'fridge', num quantity = 1, String? expiry}) => items.add({
         'id': '${++_seq}',
         'name': name,
         'category': 'other',
         'quantity': quantity,
         'unit': '個',
         'location': location,
-        'expiry_date': null,
+        'expiry_date': expiry,
         'note': null,
       });
 
@@ -239,6 +266,70 @@ void main() {
     expect(backend.items.single['quantity'], 1);
     expect(backend.items.single['unit'], '個');
     expect(find.widgetWithText(ListTile, '卵'), findsOneWidget);
+  });
+
+  group('捨てた（F-004）', () {
+    String daysFromToday(int d) => formatDate(DateTime.now().add(Duration(days: d)));
+
+    testWidgets('期限切れの行の「捨てた」で在庫から消え、ホームに「この30日で捨てた物」が出て、取り消せる',
+        (tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) {
+        b.seed('牛乳', quantity: 2, expiry: daysFromToday(-2));
+        b.seed('卵', expiry: daysFromToday(5));
+      });
+      // 期限切れの物だけ行に「捨てた」が出る
+      expect(find.widgetWithText(TextButton, '捨てた'), findsOneWidget);
+      expect(find.byKey(const ValueKey('discard-summary')), findsNothing);
+
+      await tester.tap(find.widgetWithText(TextButton, '捨てた'));
+      await tester.pumpAndSettle();
+      expect(backend.items.map((i) => i['name']), ['卵']);
+      expect(backend.discards!.single['name'], '牛乳');
+      expect(find.text('「牛乳」を捨てた物に記録しました（2個）'), findsOneWidget);
+      expect(find.text('この30日で捨てた物：1回（牛乳）'), findsOneWidget);
+
+      await tester.tap(find.text('取り消す'));
+      await tester.pumpAndSettle();
+      expect(backend.discards, isEmpty);
+      final milk = backend.items.firstWhere((i) => i['name'] == '牛乳');
+      expect(milk['quantity'], 2);
+      expect(milk['expiry_date'], daysFromToday(-2));
+      expect(find.byKey(const ValueKey('discard-summary')), findsNothing);
+    });
+
+    testWidgets('期限前でも編集画面の「捨てた」で記録できる', (tester) async {
+      tester.view.physicalSize = const Size(1080, 3200);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.reset);
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('豆腐', expiry: daysFromToday(1)));
+      expect(find.widgetWithText(TextButton, '捨てた'), findsNothing);
+
+      await tester.tap(find.text('豆腐'));
+      await tester.pumpAndSettle();
+      final button = find.byKey(const ValueKey('discard-button'));
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(backend.items, isEmpty);
+      expect(backend.discards!.single['name'], '豆腐');
+      expect(find.text('この30日で捨てた物：1回（豆腐）'), findsOneWidget);
+    });
+
+    testWidgets('追加画面には「捨てた」を出さない', (tester) async {
+      await pumpApp(tester);
+      await tester.tap(find.text('追加'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('discard-button')), findsNothing);
+    });
+
+    testWidgets('捨てた物の API がない古いサーバーでも一覧は出る', (tester) async {
+      await pumpApp(tester, setup: (b) {
+        b.discards = null;
+        b.seed('牛乳');
+      });
+      expect(find.text('牛乳'), findsOneWidget);
+      expect(find.byKey(const ValueKey('discard-summary')), findsNothing);
+    });
   });
 
   testWidgets('「取り消す」付きのお知らせは、しばらくすると消える（F-022）', (tester) async {

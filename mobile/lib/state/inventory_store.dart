@@ -15,6 +15,9 @@ class InventoryStore extends ChangeNotifier {
 
   List<Item> items = const [];
   InventorySummary? summary;
+
+  /// この30日で捨てた物（F-004）。古いサーバー（API がない）や読めなかったときは null
+  DiscardSummary? discards;
   bool loading = false;
   String? error;
 
@@ -30,6 +33,8 @@ class InventoryStore extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
+      // 捨てた物の集計は、読めなくても一覧は出す（古いサーバーには API がない）
+      final discardsFuture = api.fetchDiscardSummary().then<DiscardSummary?>((d) => d, onError: (_) => null);
       final results = await Future.wait([
         // 検索は端末で絞る（F-021）：サーバーの検索は文字の部分一致だけで、
         // 「たまご」で「卵」・「ぎゅうにゅう」で「牛乳」が出ないため。家族の在庫は多くても数百件
@@ -43,6 +48,9 @@ class InventoryStore extends ChangeNotifier {
           .where((i) => FoodGuide.matchesQuery(i.name, q))
           .toList();
       summary = results[1] as InventorySummary;
+      final d = await discardsFuture;
+      if (requestId != _requestId) return;
+      discards = d;
     } on ApiException catch (e) {
       if (requestId != _requestId) return;
       if (e.isUnauthorized) onUnauthorized?.call();
@@ -60,6 +68,7 @@ class InventoryStore extends ChangeNotifier {
     _requestId++;
     items = const [];
     summary = null;
+    discards = null;
     error = null;
     loading = false;
     locationFilter = null;
@@ -133,6 +142,19 @@ class InventoryStore extends ChangeNotifier {
     return result;
   }
 
+  /// 捨てる（F-004）。在庫の残り全部を捨てたことにする（「使った」とは別に数える）
+  Future<DiscardOutcome> discard(Item item) async {
+    final r = await api.discardItem(item.id);
+    await refresh();
+    return DiscardOutcome(after: r.item, discardId: r.discardId);
+  }
+
+  /// [discard] を取り消す。捨てた記録を消し、在庫を元に戻す
+  Future<void> undoDiscard(Item before, DiscardOutcome outcome) async {
+    await api.deleteDiscard(outcome.discardId);
+    await undoConsume(before, outcome.after);
+  }
+
   /// [consume] を取り消す。[before] は使う前の在庫、[after] は consume の戻り値。
   /// 使い切って消えた物は同じ内容で作り直す（id は新しくなる）。
   Future<void> undoConsume(Item before, Item? after) async {
@@ -151,6 +173,17 @@ class InventoryStore extends ChangeNotifier {
     }
     await refresh();
   }
+}
+
+/// [InventoryStore.discard] の結果
+class DiscardOutcome {
+  const DiscardOutcome({required this.after, required this.discardId});
+
+  /// 捨てたあとの在庫。全部捨てて消えたら null
+  final Item? after;
+
+  /// 捨てた記録の id（取り消しに使う）
+  final String discardId;
 }
 
 /// [InventoryStore.addOrMerge] の結果
