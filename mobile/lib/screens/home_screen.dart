@@ -68,18 +68,21 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     if (!mounted) return;
     if (result is DiscardRequest && item != null) {
-      await _discard(item);
+      await _discard(item, amount: result.amount);
     } else if (result is String) {
       _showSnack(result);
     }
   }
 
   /// 捨てた（F-004）。使い切ったのとは別に数え、押し間違いは取り消せる
-  Future<void> _discard(Item item) async {
+  Future<void> _discard(Item item, {double? amount}) async {
     try {
-      final outcome = await store.discard(item);
+      final outcome = await store.discard(item, amount: amount);
+      final after = outcome.after;
       _showSnack(
-        '「${item.name}」を捨てた物に記録しました（${item.quantityLabel}）',
+        after == null
+            ? '「${item.name}」を捨てた物に記録しました（${item.quantityLabel}）'
+            : '「${item.name}」を${formatQuantity(amount ?? 0)}${item.unit}捨てた物に記録しました（残り ${after.quantityLabel}）',
         action: SnackBarAction(label: '取り消す', onPressed: () => _undoDiscard(item, outcome)),
       );
     } on ApiException catch (e) {

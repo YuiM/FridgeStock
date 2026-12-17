@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fridgestock/models/item.dart';
+import 'package:fridgestock/screens/item_form_screen.dart' show partialDiscardChoices;
 import 'package:fridgestock/state/inventory_store.dart';
 
 Item _item({DateTime? expiry, double quantity = 1}) => Item(
@@ -65,6 +66,55 @@ void main() {
     expect(formatQuantity(1.25), '1.25');
     expect(formatDate(DateTime(2026, 1, 5)), '2026-01-05');
     expect(formatDateJa(DateTime(2026, 12, 10)), '2026/12/10(木)');
+  });
+
+  group('sameFoodInStock（家にあります、F-029）', () {
+    Item stock(String id, String name, {DateTime? expiry}) => Item(
+          id: id,
+          name: name,
+          category: 'other',
+          quantity: 1,
+          unit: '個',
+          location: StorageLocation.fridge,
+          expiryDate: expiry,
+        );
+    final items = [
+      stock('a', '卵', expiry: DateTime(2026, 12, 9)),
+      stock('b', 'タマゴ', expiry: DateTime(2026, 12, 3)),
+      stock('c', 'たまご'),
+      stock('d', '低脂肪牛乳'),
+      stock('e', ' ＭＩＬＫ '),
+      stock('f', '卵焼き'),
+    ];
+    List<String> ids(String name) => sameFoodInStock(name, items).map((i) => i.id).toList();
+
+    test('表記ゆれ・辞書の読みで同じ物を、期限の近い順（期限なしは後ろ）に返す', () {
+      expect(ids('たまご'), ['b', 'a', 'c']);
+      expect(ids('卵'), ['b', 'a', 'c']);
+    });
+    test('名前に含むだけの別の物（卵焼き・低脂肪牛乳）は同じ物にしない', () {
+      expect(ids('牛乳'), isEmpty);
+      expect(ids('卵焼き'), ['f']);
+    });
+    test('辞書にない名前は、表記ゆれをそろえた完全一致', () {
+      expect(ids('milk'), ['e']);
+    });
+    test('空の名前では何も返さない', () {
+      expect(ids('  '), isEmpty);
+    });
+  });
+
+  group('partialDiscardChoices（一部だけ捨てる、F-004④）', () {
+    test('2以上の整数なら 1〜(数量-1) を最大5つ', () {
+      expect(partialDiscardChoices(10), [1, 2, 3, 4, 5]);
+      expect(partialDiscardChoices(3), [1, 2]);
+      expect(partialDiscardChoices(2), [1]);
+    });
+    test('1以下・小数は選ばせない（全部捨てる）', () {
+      expect(partialDiscardChoices(1), isEmpty);
+      expect(partialDiscardChoices(0.5), isEmpty);
+      expect(partialDiscardChoices(2.5), isEmpty);
+    });
   });
 
   group('isSameStock（よく買う物を同じ在庫に足すか）', () {

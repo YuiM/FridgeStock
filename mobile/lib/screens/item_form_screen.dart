@@ -5,11 +5,24 @@ import '../models/food_guide.dart';
 import '../models/item.dart';
 import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
+import '../widgets/item_tile.dart' show expiryColor;
 import '../widgets/quick_add_bar.dart';
+import '../widgets/snack.dart';
 
 /// 編集画面で「捨てた」を押したときに返す（捨てる処理と取り消しはホームが行う）
 class DiscardRequest {
-  const DiscardRequest();
+  const DiscardRequest([this.amount]);
+
+  /// 捨てた量。null なら残り全部（F-004④ 一部だけ捨てる）
+  final double? amount;
+}
+
+/// 一部だけ捨てるときに選べる量（整数の数量が2以上のとき。全部は別のボタン）。
+/// 10個の卵なら 1〜5個、3本なら 1・2本。多すぎる選択肢は出さない
+List<double> partialDiscardChoices(double quantity) {
+  if (quantity < 2 || quantity != quantity.roundToDouble()) return const [];
+  final max = (quantity - 1).clamp(1, 5).toInt();
+  return [for (var i = 1; i <= max; i++) i.toDouble()];
 }
 
 /// 追加・編集画面。保存・削除に成功したらスナックバー用のメッセージを返して閉じる。
@@ -40,6 +53,9 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
   DateTime? _expiry;
   bool _saving = false;
 
+  /// 家族の在庫（追加のときだけ読む。F-029「家にあります」）。読めなければ null
+  List<Item>? _stock;
+
   /// 名前から入れた目安（F-023）。家族の履歴（よく買う物）があればそちら、なければ食材の辞書。
   /// 人が自分で変えた項目は上書きしない。
   _Guess? _guess;
@@ -60,7 +76,115 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
     _category = item?.category ?? 'other';
     _location = item?.location ?? StorageLocation.fridge;
     _expiry = item?.expiryDate;
-    if (!_isEdit) _name.addListener(_applyGuess);
+    if (!_isEdit) {
+      _name.addListener(_applyGuess);
+      _loadStock();
+    }
+  }
+
+  /// 家族の在庫を読む（絞り込み・検索に関係なく全部）。読めなくても追加はできる
+  Future<void> _loadStock() async {
+    try {
+      final items = await widget.store.api.fetchItems();
+      if (mounted) setState(() => _stock = items);
+    } on Exception {
+      // 電波が弱いときなど。お知らせを出さないだけ
+    }
+  }
+
+  /// 新しく買った物を登録するときに、家にある前の分を片付ける（F-029）。
+  /// 期限切れ・傷んでいたら「捨てた」（食品ロスとして数える）、食べ終わっていたら「使い切った」
+  Future<void> _settleOld(Item old, {required bool discarded}) async {
+    setState(() => _saving = true);
+    try {
+      final DiscardOutcome? outcome;
+      if (discarded) {
+        outcome = await widget.store.discard(old);
+      } else {
+        outcome = null;
+        await widget.store.finish(old);
+      }
+      if (!mounted) return;
+      setState(() => _stock = [...?_stock?.where((i) => i.id != old.id)]);
+      showAppSnack(
+        context,
+        discarded
+            ? '前の「${old.name}」を捨てた物に記録しました（${old.quantityLabel}）'
+            : '前の「${old.name}」を使い切りました',
+        action: SnackBarAction(
+          label: '取り消す',
+          onPressed: () async {
+            try {
+              if (outcome != null) {
+                await widget.store.undoDiscard(old, outcome);
+              } else {
+                await widget.store.undoConsume(old, null);
+              }
+              await _loadStock();
+            } on ApiException catch (e) {
+              _showError(e.message);
+            }
+          },
+        ),
+      );
+    } on ApiException catch (e) {
+      _showError(e.message);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  /// 編集画面の「捨てた」。数量が2以上なら、いくつ捨てたかを聞く（F-004④）
+  Future<void> _askDiscard() async {
+    final item = widget.item!;
+    final choices = partialDiscardChoices(item.quantity);
+    if (choices.isEmpty) {
+      Navigator.of(context).pop(const DiscardRequest());
+      return;
+    }
+    final amount = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('「${item.name}」をいくつ捨てましたか？'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('いま ${item.quantityLabel}。残りは在庫に残ります。'),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final a in choices)
+                  OutlinedButton(
+                    key: ValueKey('discard-amount-${formatQuantity(a)}'),
+                    style: OutlinedButton.styleFrom(minimumSize: const Size(64, 48)),
+                    onPressed: () => Navigator.pop(ctx, a),
+                    child: Text('${formatQuantity(a)}${item.unit}'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            FilledButton(
+              key: const ValueKey('discard-amount-all'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+                backgroundColor: Theme.of(ctx).colorScheme.error,
+                foregroundColor: Theme.of(ctx).colorScheme.onError,
+              ),
+              onPressed: () => Navigator.pop(ctx, item.quantity),
+              child: Text('全部（${item.quantityLabel}）'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('キャンセル')),
+        ],
+      ),
+    );
+    if (amount == null || !mounted) return;
+    Navigator.of(context).pop(DiscardRequest(amount >= item.quantity ? null : amount));
   }
 
   /// 名前が変わったら、カテゴリ・数量・単位・場所・期限の目安を入れ直す（人が変えた項目はそのまま）
@@ -301,6 +425,15 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                   ],
                 ),
               ),
+            if (!_isEdit && _stock != null)
+              if (sameFoodInStock(_name.text, _stock!) case final same when same.isNotEmpty)
+                _InStockNotice(
+                  items: same,
+                  today: _today,
+                  enabled: !_saving,
+                  onFinish: (i) => _settleOld(i, discarded: false),
+                  onDiscard: (i) => _settleOld(i, discarded: true),
+                ),
             const SizedBox(height: 16),
             DropdownButtonFormField<String>(
               // 目安で値が変わったら作り直す（initialValue は最初の1回しか見ないため）
@@ -448,7 +581,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
               // 使い切ったのではなく、傷んだ・期限切れで捨てた（F-004）。食品ロスとして数える
               OutlinedButton.icon(
                 key: const ValueKey('discard-button'),
-                onPressed: _saving ? null : () => Navigator.of(context).pop(const DiscardRequest()),
+                onPressed: _saving ? null : _askDiscard,
                 icon: const Icon(Icons.delete_sweep_outlined),
                 label: const Text('捨てた（傷んだ・期限切れ）'),
                 style: OutlinedButton.styleFrom(
@@ -465,6 +598,125 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
 }
 
 enum _Field { category, quantity, unit, location, expiry }
+
+/// 「家にあります」（F-029）。追加しようとしている物が家にあれば、期限の近い順に見せる。
+/// 買ってきた物を登録するときに、前の分が残っているか・傷んでいないかに気づける。
+/// 前の分を食べ終わっていた・捨てていたら、その場で片付けられる（在庫の記憶を正しく保つ）
+class _InStockNotice extends StatelessWidget {
+  const _InStockNotice({
+    required this.items,
+    required this.today,
+    required this.enabled,
+    required this.onFinish,
+    required this.onDiscard,
+  });
+
+  final List<Item> items;
+  final DateTime today;
+  final bool enabled;
+  final ValueChanged<Item> onFinish;
+  final ValueChanged<Item> onDiscard;
+
+  static const _shown = 3;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final shown = items.take(_shown).toList();
+    return Card(
+      key: const ValueKey('in-stock'),
+      margin: const EdgeInsets.only(top: 10),
+      color: scheme.secondaryContainer.withValues(alpha: 0.5),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 4, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.home_outlined, size: 18, color: scheme.primary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    items.length == 1 ? '家にあります' : '家にあります（${items.length}件）',
+                    style: textTheme.titleSmall,
+                  ),
+                ),
+              ],
+            ),
+            for (final i in shown) _row(context, i),
+            if (items.length > _shown)
+              Padding(
+                padding: const EdgeInsets.only(top: 2, bottom: 4),
+                child: Text('ほか ${items.length - _shown}件', style: textTheme.bodySmall),
+              ),
+            Padding(
+              padding: const EdgeInsets.only(top: 2, right: 8),
+              child: Text(
+                '前の分を食べ終わっていたら「使い切った」、傷んでいたら「捨てた」で片付けられます',
+                style: textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, Item i) {
+    final scheme = Theme.of(context).colorScheme;
+    final status = i.status(today);
+    final color = status == ExpiryStatus.ok || status == ExpiryStatus.none
+        ? scheme.onSurfaceVariant
+        : expiryColor(status, scheme);
+    return Padding(
+      key: ValueKey('in-stock-${i.id}'),
+      padding: const EdgeInsets.only(top: 4),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 4,
+        children: [
+          Text.rich(
+            TextSpan(children: [
+              TextSpan(text: '${i.name} ${i.quantityLabel}・${i.location.label}・'),
+              TextSpan(
+                text: i.expiryLabel(today),
+                style: TextStyle(
+                  color: color,
+                  fontWeight: status == ExpiryStatus.expired || status == ExpiryStatus.soon
+                      ? FontWeight.bold
+                      : null,
+                ),
+              ),
+            ]),
+          ),
+          TextButton(
+            key: ValueKey('in-stock-finish-${i.id}'),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(48, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              visualDensity: VisualDensity.compact,
+            ),
+            onPressed: enabled ? () => onFinish(i) : null,
+            child: const Text('使い切った'),
+          ),
+          TextButton(
+            key: ValueKey('in-stock-discard-${i.id}'),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(48, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              visualDensity: VisualDensity.compact,
+              foregroundColor: scheme.error,
+            ),
+            onPressed: enabled ? () => onDiscard(i) : null,
+            child: const Text('捨てた'),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 /// 名前の候補（F-025③）
 class _NameOption {

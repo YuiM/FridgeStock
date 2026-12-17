@@ -94,16 +94,23 @@ class FakeBackend {
         final discard = RegExp(r'^/api/items/(\w+)/discard$').firstMatch(path);
         if (req.method == 'POST' && discard != null && discards != null) {
           final item = items.firstWhere((i) => i['id'] == discard.group(1));
+          final have = item['quantity'] as num;
+          final asked = (body as Map<String, dynamic>?)?['amount'] as num?;
+          final amount = asked == null || asked > have ? have : asked;
           final record = {
             'id': 'd${++_seq}',
             'name': item['name'],
-            'quantity': item['quantity'],
+            'quantity': amount,
             'unit': item['unit'] ?? '個',
             'discarded_at': DateTime.now().toUtc().toIso8601String(),
           };
           discards!.add(record);
-          items.remove(item);
-          return _json({'item': null, 'discard': record});
+          if (have - amount <= 0) {
+            items.remove(item);
+            return _json({'item': null, 'discard': record});
+          }
+          item['quantity'] = have - amount;
+          return _json({'item': item, 'discard': record});
         }
         final delDiscard = RegExp(r'^/api/discards/(\w+)$').firstMatch(path);
         if (req.method == 'DELETE' && delDiscard != null && discards != null) {
@@ -331,6 +338,52 @@ void main() {
       expect(find.text('この30日で捨てた物：1回（豆腐）'), findsOneWidget);
     });
 
+    testWidgets('数量が2以上なら、いくつ捨てたかを選べて、残りは在庫に残る（④）', (tester) async {
+      tester.view.physicalSize = const Size(1080, 3200);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.reset);
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('卵', quantity: 10, expiry: daysFromToday(5)));
+      await tester.tap(find.text('卵'));
+      await tester.pumpAndSettle();
+      final button = find.byKey(const ValueKey('discard-button'));
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.text('「卵」をいくつ捨てましたか？'), findsOneWidget);
+      expect(find.byKey(const ValueKey('discard-amount-5')), findsOneWidget);
+      expect(find.byKey(const ValueKey('discard-amount-6')), findsNothing);
+      expect(find.text('全部（10個）'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('discard-amount-2')));
+      await tester.pumpAndSettle();
+      expect(backend.items.single['quantity'], 8);
+      expect(backend.discards!.single['quantity'], 2);
+      expect(find.text('「卵」を2個捨てた物に記録しました（残り 8個）'), findsOneWidget);
+
+      await tester.tap(find.text('取り消す'));
+      await tester.pumpAndSettle();
+      expect(backend.discards, isEmpty);
+      expect(backend.items.single['quantity'], 10);
+    });
+
+    testWidgets('いくつ捨てたかの画面で「キャンセル」なら何もしない', (tester) async {
+      tester.view.physicalSize = const Size(1080, 3200);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.reset);
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('卵', quantity: 3));
+      await tester.tap(find.text('卵'));
+      await tester.pumpAndSettle();
+      final button = find.byKey(const ValueKey('discard-button'));
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('キャンセル'));
+      await tester.pumpAndSettle();
+      expect(backend.discards, isEmpty);
+      expect(backend.items.single['quantity'], 3);
+      expect(find.text('食材を編集'), findsOneWidget);
+    });
+
     testWidgets('追加画面には「捨てた」を出さない', (tester) async {
       await pumpApp(tester);
       await tester.tap(find.text('追加'));
@@ -503,6 +556,86 @@ void main() {
           .toList();
       expect(chips.first, 'name-option-低脂肪牛乳');
       expect(chips, contains('name-option-牛乳'));
+    });
+  });
+
+  group('家にあります（F-029）', () {
+    String daysFromToday(int d) => formatDate(DateTime.now().add(Duration(days: d)));
+
+    Future<FakeBackend> openAdd(WidgetTester tester, void Function(FakeBackend) setup) async {
+      tester.view.physicalSize = const Size(1080, 3200);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.reset);
+      final (backend, _) = await pumpApp(tester, setup: setup);
+      await tester.tap(find.text('追加'));
+      await tester.pumpAndSettle();
+      return backend;
+    }
+
+    testWidgets('追加する名前が家にあれば、期限の近い順に出す（読みやカタカナでも）', (tester) async {
+      await openAdd(tester, (b) {
+        b.seed('卵', quantity: 4, expiry: daysFromToday(6));
+        b.seed('タマゴ', quantity: 2, expiry: daysFromToday(1));
+        b.seed('牛乳');
+      });
+      expect(find.byKey(const ValueKey('in-stock')), findsNothing);
+      await tester.enterText(find.widgetWithText(TextFormField, '名前'), 'たまご');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('in-stock')), findsOneWidget);
+      expect(find.text('家にあります（2件）'), findsOneWidget);
+      final rows = tester.widgetList<Padding>(find.byWidgetPredicate(
+          (w) => w is Padding && w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('in-stock-') &&
+              !'${(w.key as ValueKey).value}'.contains('-finish-') && !'${(w.key as ValueKey).value}'.contains('-discard-')));
+      expect(rows.map((r) => (r.key as ValueKey).value), ['in-stock-2', 'in-stock-1']);
+
+      await tester.enterText(find.widgetWithText(TextFormField, '名前'), '納豆');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('in-stock')), findsNothing);
+    });
+
+    testWidgets('期限切れの前の分を「捨てた」で記録し、取り消せる。新しい分はそのまま追加できる', (tester) async {
+      final backend = await openAdd(tester, (b) => b.seed('牛乳', expiry: daysFromToday(-1)));
+      await tester.enterText(find.widgetWithText(TextFormField, '名前'), '牛乳');
+      await tester.pumpAndSettle();
+      expect(find.text('家にあります'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('in-stock-discard-1')));
+      await tester.pumpAndSettle();
+      expect(backend.items, isEmpty);
+      expect(backend.discards!.single['name'], '牛乳');
+      expect(find.byKey(const ValueKey('in-stock')), findsNothing);
+      expect(find.text('前の「牛乳」を捨てた物に記録しました（1個）'), findsOneWidget);
+
+      await tester.tap(find.text('取り消す'));
+      await tester.pumpAndSettle();
+      expect(backend.discards, isEmpty);
+      expect(backend.items.single['name'], '牛乳');
+      expect(find.text('家にあります'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('guess-add')));
+      await tester.pumpAndSettle();
+      expect(backend.items.length, 2);
+    });
+
+    testWidgets('前の分を「使い切った」で片付けられる（捨てた物には数えない）', (tester) async {
+      final backend = await openAdd(tester, (b) => b.seed('豆腐', quantity: 2, expiry: daysFromToday(2)));
+      await tester.enterText(find.widgetWithText(TextFormField, '名前'), '豆腐');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('in-stock-finish-1')));
+      await tester.pumpAndSettle();
+      expect(backend.items, isEmpty);
+      expect(backend.discards, isEmpty);
+      expect(find.text('前の「豆腐」を使い切りました'), findsOneWidget);
+      expect(find.byKey(const ValueKey('in-stock')), findsNothing);
+    });
+
+    testWidgets('編集画面には出さない', (tester) async {
+      await pumpApp(tester, setup: (b) {
+        b.seed('牛乳');
+        b.seed('牛乳');
+      });
+      await tester.tap(find.text('牛乳').first);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('in-stock')), findsNothing);
     });
   });
 

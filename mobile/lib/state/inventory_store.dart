@@ -142,9 +142,9 @@ class InventoryStore extends ChangeNotifier {
     return result;
   }
 
-  /// 捨てる（F-004）。在庫の残り全部を捨てたことにする（「使った」とは別に数える）
-  Future<DiscardOutcome> discard(Item item) async {
-    final r = await api.discardItem(item.id);
+  /// 捨てる（F-004）。「使った」とは別に数える。[amount] を省略すると残り全部（④ 一部だけ捨てる）
+  Future<DiscardOutcome> discard(Item item, {double? amount}) async {
+    final r = await api.discardItem(item.id, amount: amount);
     await refresh();
     return DiscardOutcome(after: r.item, discardId: r.discardId);
   }
@@ -153,6 +153,17 @@ class InventoryStore extends ChangeNotifier {
   Future<void> undoDiscard(Item before, DiscardOutcome outcome) async {
     await api.deleteDiscard(outcome.discardId);
     await undoConsume(before, outcome.after);
+  }
+
+  /// 古い在庫を片付ける（F-029：新しく買った物を登録するときに、前の分を「使い切った」）。
+  /// 数量 0 の在庫は「使った」が送れないので消す。取り消しは [undoConsume]（after は null）
+  Future<void> finish(Item item) async {
+    if (item.quantity > 0) {
+      await api.consumeItem(item.id, item.quantity);
+    } else {
+      await api.deleteItem(item.id);
+    }
+    await refresh();
   }
 
   /// [consume] を取り消す。[before] は使う前の在庫、[after] は consume の戻り値。
@@ -215,4 +226,31 @@ bool isSameStock(Item item, ItemInput input) {
       item.unit.trim() == input.unit.trim() &&
       item.location == input.location &&
       sameDate(item.expiryDate, input.expiryDate);
+}
+
+/// 追加しようとしている名前と同じ物の在庫（F-029：重複購入と古い物の置き忘れを防ぐ）。
+/// 表記ゆれ（ひらがな・カタカナ・全角英数字・大文字小文字・空白）をそろえて同じ名前か、
+/// 目安の辞書で同じ食材（「たまご」と「卵」）なら同じ物とみなす。期限の近い順（期限なしは後ろ）。
+List<Item> sameFoodInStock(String name, Iterable<Item> stock) {
+  final key = normalizeFoodName(name);
+  if (key.isEmpty) return const [];
+  final guide = FoodGuide.lookup(name);
+  bool same(Item i) {
+    final k = normalizeFoodName(i.name);
+    if (k == key) return true;
+    if (guide == null) return false;
+    // 辞書で同じ食材：両方の名前が辞書の名前・読みそのもの（「低脂肪牛乳」と「牛乳」は別の物として扱う）
+    final names = guide.names.map(normalizeFoodName).toSet();
+    return names.contains(key) && names.contains(k);
+  }
+
+  final found = stock.where(same).toList()
+    ..sort((a, b) {
+      final ea = a.expiryDate, eb = b.expiryDate;
+      if (ea == null && eb == null) return 0;
+      if (ea == null) return 1;
+      if (eb == null) return -1;
+      return ea.compareTo(eb);
+    });
+  return found;
 }
