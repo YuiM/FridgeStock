@@ -94,7 +94,13 @@ class FakeBackend {
         final discard = RegExp(r'^/api/items/(\w+)/discard$').firstMatch(path);
         if (req.method == 'POST' && discard != null && discards != null) {
           final item = items.firstWhere((i) => i['id'] == discard.group(1));
-          final record = {'id': 'd${++_seq}', 'name': item['name'], 'quantity': item['quantity']};
+          final record = {
+            'id': 'd${++_seq}',
+            'name': item['name'],
+            'quantity': item['quantity'],
+            'unit': item['unit'] ?? '個',
+            'discarded_at': DateTime.now().toUtc().toIso8601String(),
+          };
           discards!.add(record);
           items.remove(item);
           return _json({'item': null, 'discard': record});
@@ -105,14 +111,24 @@ class FakeBackend {
           return http.Response('', 204);
         }
         if (req.method == 'GET' && path == '/api/discards/summary' && discards != null) {
-          final counts = <String, int>{};
+          final byName = <String, List<Map<String, dynamic>>>{};
           for (final d in discards!) {
-            counts[d['name'] as String] = (counts[d['name']] ?? 0) + 1;
+            byName.putIfAbsent(d['name'] as String, () => []).add(d);
           }
+          final limit = int.tryParse(req.url.queryParameters['limit'] ?? '') ?? 5;
           return _json({
             'days': 30,
             'count': discards!.length,
-            'top': [for (final e in counts.entries) {'name': e.key, 'times': e.value}],
+            'top': [
+              for (final e in byName.entries.take(limit))
+                {
+                  'name': e.key,
+                  'times': e.value.length,
+                  'quantity': e.value.fold<num>(0, (sum, d) => sum + (d['quantity'] as num)),
+                  'unit': e.value.first['unit'] ?? '個',
+                  'last_discarded_at': e.value.map((d) => d['discarded_at'] as String).reduce((a, b) => a.compareTo(b) > 0 ? a : b),
+                },
+            ],
           });
         }
         return http.Response('not found', 404);
@@ -535,6 +551,32 @@ void main() {
       await tester.pumpAndSettle();
       expect(backend.items.where((i) => i['name'] == '牛乳'), isEmpty);
       expect(find.text('「牛乳」を買い物リストに戻しました'), findsOneWidget);
+    });
+
+    testWidgets('前回買ったあとに捨てた物は、捨てた分だけ少なめの量を出し、その量で入る（F-004）', (tester) async {
+      final quickAdd = await history(); // 卵は前回 10個
+      final (backend, _) = await pumpApp(tester, quickAdd: quickAdd, setup: (b) {
+        b.discards!.add({
+          'id': 'd-egg',
+          'name': '卵',
+          'quantity': 4,
+          'unit': '個',
+          'discarded_at': DateTime.now().add(const Duration(minutes: 1)).toUtc().toIso8601String(),
+        });
+      });
+      await tester.tap(find.byTooltip('買い物リスト'));
+      await tester.pumpAndSettle();
+
+      final egg = find.byKey(const ValueKey('shopping-卵'));
+      expect(find.text('この30日で1回捨てました（4個）→ 6個で足りそう'), findsOneWidget);
+      expect(find.byKey(const ValueKey('loss-牛乳')), findsNothing);
+
+      await tester.tap(find.descendant(of: egg, matching: find.text('6個買った')));
+      await tester.pumpAndSettle();
+      expect(backend.items.singleWhere((i) => i['name'] == '卵')['quantity'], 6);
+      expect(find.textContaining('「卵」を在庫に入れました（6個'), findsOneWidget);
+      // 次からは 6個が「前回の量」になる
+      expect(quickAdd.all.singleWhere((t) => t.name == '卵').quantity, 6);
     });
 
     testWidgets('履歴がないときは案内を出す', (tester) async {
