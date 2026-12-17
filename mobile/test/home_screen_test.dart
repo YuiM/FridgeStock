@@ -568,7 +568,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final egg = find.byKey(const ValueKey('shopping-卵'));
-      expect(find.text('この30日で1回捨てました（4個）→ 6個で足りそう'), findsOneWidget);
+      expect(find.text('最近 4個捨てた → 6個で足りそう'), findsOneWidget);
       expect(find.byKey(const ValueKey('loss-牛乳')), findsNothing);
 
       await tester.tap(find.descendant(of: egg, matching: find.text('6個買った')));

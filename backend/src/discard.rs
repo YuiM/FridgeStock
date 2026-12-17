@@ -55,6 +55,8 @@ pub struct DiscardedName {
     pub quantity: Option<f64>,
     /// 捨てた量の単位（`quantity` が null のときは、どれか1つ）
     pub unit: String,
+    /// いちばん最近捨てた日時（買い物リストが「前回買った後に捨てたか」を見る）
+    pub last_discarded_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Serialize)]
@@ -149,7 +151,8 @@ pub async fn summary(pool: &SqlitePool, hh: &str, days: i64, limit: i64) -> AppR
     let top = sqlx::query_as::<_, DiscardedName>(
         "SELECT MIN(name) AS name, COUNT(*) AS times,
                 CASE WHEN COUNT(DISTINCT trim(unit)) = 1 THEN SUM(quantity) END AS quantity,
-                MIN(trim(unit)) AS unit
+                MIN(trim(unit)) AS unit,
+                MAX(discarded_at) AS last_discarded_at
          FROM discards
          WHERE household_id = ? AND discarded_at >= ?
          GROUP BY lower(trim(name))

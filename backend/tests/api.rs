@@ -730,7 +730,13 @@ async fn discard_is_counted_separately_from_consume() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(sum["days"], 30);
     assert_eq!(sum["count"], 2);
-    assert_eq!(sum["top"], json!([{ "name": "牛乳", "times": 2, "quantity": 2.0, "unit": "本" }]));
+    let top = sum["top"].as_array().unwrap();
+    assert_eq!(top.len(), 1);
+    assert_eq!(top[0]["name"], "牛乳");
+    assert_eq!(top[0]["times"], 2);
+    assert_eq!(top[0]["quantity"], 2.0);
+    assert_eq!(top[0]["unit"], "本");
+    assert!(top[0]["last_discarded_at"].as_str().is_some());
 
     // おかしな量は 400、ない在庫は 404
     let (status, _) =

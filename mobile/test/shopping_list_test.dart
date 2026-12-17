@@ -77,7 +77,7 @@ void main() {
       );
       expect(list.single.suggestedQuantity, 6);
       expect(list.single.buyQuantity, 6);
-      expect(list.single.lossNote, 'この30日で1回捨てました（4個）→ 6個で足りそう');
+      expect(list.single.lossNote, '最近 4個捨てた → 6個で足りそう');
       expect(shoppingListText(list), '買い物リスト\n・卵（少なめに 6個）');
     });
 
@@ -89,7 +89,7 @@ void main() {
       );
       expect(list.single.reason, ShoppingReason.low);
       expect(list.single.suggestedQuantity, 7); // 10 - 3.5 = 6.5 → 7
-      expect(list.single.lossNote, 'この30日で2回捨てました（合計 7個）→ 7個で足りそう');
+      expect(list.single.lossNote, '30日で2回・計7個捨てた → 7個で足りそう');
       expect(shoppingListText(list), '買い物リスト\n・卵（いま 2個・少なめに 7個）');
     });
 
@@ -102,7 +102,7 @@ void main() {
         final list = buildShoppingList([t('牛乳', unit: '本')], const [], discards: [discard]);
         expect(list.single.suggestedQuantity, isNull);
         expect(list.single.buyQuantity, 1);
-        expect(list.single.lossNote, endsWith('。小さいサイズがあればそちらを'));
+        expect(list.single.lossNote, endsWith('捨てた・小さめのサイズに'));
       }
     });
 

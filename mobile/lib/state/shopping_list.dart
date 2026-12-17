@@ -37,19 +37,18 @@ class ShoppingEntry {
   /// 「買った」で在庫に入れる量（少なめの提案があればそれ）
   double get buyQuantity => suggestedQuantity ?? template.quantity;
 
-  /// 捨てた物の一言（例：「この30日で1回捨てました（4個）→ 6個で足りそう」）。捨てていなければ null
+  /// 捨てた物の一言（例：「最近 4個捨てた → 6個で足りそう」）。375px で2行に収まる短さにする。
+  /// 捨てていなければ null
   String? get lossNote {
     final d = discarded;
     if (d == null) return null;
     final unit = template.unit;
-    final amount = d.quantity != null && _sameUnit(d.unit, unit)
-        ? '（${d.times > 1 ? '合計 ' : ''}${formatQuantity(d.quantity!)}$unit）'
-        : '';
-    final head = 'この30日で${d.times}回捨てました$amount';
+    final q = d.quantity != null && _sameUnit(d.unit, unit) ? formatQuantity(d.quantity!) + unit : null;
+    final head = d.times == 1
+        ? '最近${q == null ? '' : ' $q'}捨てた'
+        : '30日で${d.times}回${q == null ? '' : '・計$q'}捨てた';
     final s = suggestedQuantity;
-    if (s == null) return '$head。小さいサイズがあればそちらを';
-    // 「（4個）→ 6個」のように、かっこの後ろには空白を入れない
-    return '$head${amount.isEmpty ? ' → ' : '→ '}${formatQuantity(s)}$unitで足りそう';
+    return s == null ? '$head・小さめのサイズに' : '$head → ${formatQuantity(s)}$unitで足りそう';
   }
 
   /// 一覧とコピーで使う補足（例：「いま 2個（前回 10個）」）
