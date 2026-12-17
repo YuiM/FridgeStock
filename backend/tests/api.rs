@@ -730,7 +730,7 @@ async fn discard_is_counted_separately_from_consume() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(sum["days"], 30);
     assert_eq!(sum["count"], 2);
-    assert_eq!(sum["top"], json!([{ "name": "牛乳", "times": 2 }]));
+    assert_eq!(sum["top"], json!([{ "name": "牛乳", "times": 2, "quantity": 2.0, "unit": "本" }]));
 
     // おかしな量は 400、ない在庫は 404
     let (status, _) =
@@ -776,4 +776,53 @@ async fn discards_are_isolated_and_vanish_with_household() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _) = send_as(&app, Some(&other), Method::DELETE, &format!("/api/discards/{discard_id}"), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn discard_summary_returns_amounts_and_honors_limit() {
+    let app = bare_app().await;
+    let hh = new_household(&app, "うち").await;
+    // 卵を 2 回（4個・2個）、パンは単位違いで 2 回、ほか 6 品を 1 回ずつ捨てる
+    async fn discard(app: &Router, hh: &str, name: &str, quantity: f64, unit: &str) {
+        let (_, item) = send_as(
+            app,
+            Some(hh),
+            Method::POST,
+            "/api/items",
+            Some(json!({ "name": name, "quantity": quantity, "unit": unit })),
+        )
+        .await;
+        let id = item["id"].as_str().unwrap().to_string();
+        let (status, _) = send_as(app, Some(hh), Method::POST, &format!("/api/items/{id}/discard"), Some(json!({}))).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    discard(&app, &hh, "卵", 4.0, "個").await;
+    discard(&app, &hh, "卵", 2.0, "個").await;
+    discard(&app, &hh, "パン", 1.0, "袋").await;
+    discard(&app, &hh, "パン", 2.0, "枚").await;
+    for name in ["A", "B", "C", "D", "E", "F"] {
+        discard(&app, &hh, name, 1.0, "個").await;
+    }
+
+    // 既定は 5 件
+    let (_, sum) = send_as(&app, Some(&hh), Method::GET, "/api/discards/summary", None).await;
+    assert_eq!(sum["count"], 10);
+    assert_eq!(sum["top"].as_array().unwrap().len(), 5);
+
+    let (status, sum) = send_as(&app, Some(&hh), Method::GET, "/api/discards/summary?limit=100", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let top = sum["top"].as_array().unwrap();
+    assert_eq!(top.len(), 8);
+    let egg = top.iter().find(|t| t["name"] == "卵").unwrap();
+    assert_eq!(egg["times"], 2);
+    assert_eq!(egg["quantity"], 6.0);
+    assert_eq!(egg["unit"], "個");
+    // 単位がそろわないと量は足せない
+    let bread = top.iter().find(|t| t["name"] == "パン").unwrap();
+    assert_eq!(bread["times"], 2);
+    assert!(bread["quantity"].is_null());
+
+    // 上限を超える件数は 100 件に丸める（エラーにしない）
+    let (status, _) = send_as(&app, Some(&hh), Method::GET, "/api/discards/summary?limit=100000", None).await;
+    assert_eq!(status, StatusCode::OK);
 }

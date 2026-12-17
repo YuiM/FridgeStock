@@ -10,8 +10,10 @@ use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::models::Item;
 
-/// 集計で名前ごとに返す最大件数
+/// 集計で名前ごとに返す件数（既定）
 pub const TOP_NAMES: i64 = 5;
+/// 集計で名前ごとに返す件数の上限（買い物リストが全部の名前を読むとき用）
+pub const MAX_TOP_NAMES: i64 = 100;
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, PartialEq)]
 pub struct Discard {
@@ -40,6 +42,8 @@ pub struct DiscardOutcome {
 #[derive(Debug, Deserialize)]
 pub struct SummaryQuery {
     pub days: Option<i64>,
+    /// 名前ごとに返す件数（1〜[MAX_TOP_NAMES]、既定 [TOP_NAMES]）
+    pub limit: Option<i64>,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow, PartialEq)]
@@ -47,6 +51,10 @@ pub struct DiscardedName {
     pub name: String,
     /// 捨てた回数
     pub times: i64,
+    /// 捨てた量の合計。単位がそろっていないときは null（足せないため）
+    pub quantity: Option<f64>,
+    /// 捨てた量の単位（`quantity` が null のときは、どれか1つ）
+    pub unit: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -128,9 +136,10 @@ pub async fn delete(pool: &SqlitePool, hh: &str, id: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// この N 日で捨てた回数と、よく捨てる物
-pub async fn summary(pool: &SqlitePool, hh: &str, days: i64) -> AppResult<DiscardSummary> {
+/// この N 日で捨てた回数と、よく捨てる物（最大 `limit` 件）
+pub async fn summary(pool: &SqlitePool, hh: &str, days: i64, limit: i64) -> AppResult<DiscardSummary> {
     let days = days.clamp(1, 365);
+    let limit = limit.clamp(1, MAX_TOP_NAMES);
     let since = Utc::now() - Duration::days(days);
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM discards WHERE household_id = ? AND discarded_at >= ?")
         .bind(hh)
@@ -138,7 +147,10 @@ pub async fn summary(pool: &SqlitePool, hh: &str, days: i64) -> AppResult<Discar
         .fetch_one(pool)
         .await?;
     let top = sqlx::query_as::<_, DiscardedName>(
-        "SELECT MIN(name) AS name, COUNT(*) AS times FROM discards
+        "SELECT MIN(name) AS name, COUNT(*) AS times,
+                CASE WHEN COUNT(DISTINCT trim(unit)) = 1 THEN SUM(quantity) END AS quantity,
+                MIN(trim(unit)) AS unit
+         FROM discards
          WHERE household_id = ? AND discarded_at >= ?
          GROUP BY lower(trim(name))
          ORDER BY times DESC, MAX(discarded_at) DESC
@@ -146,7 +158,7 @@ pub async fn summary(pool: &SqlitePool, hh: &str, days: i64) -> AppResult<Discar
     )
     .bind(hh)
     .bind(since)
-    .bind(TOP_NAMES)
+    .bind(limit)
     .fetch_all(pool)
     .await?;
     Ok(DiscardSummary { days, count, top })
