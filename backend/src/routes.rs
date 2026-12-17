@@ -132,7 +132,7 @@ async fn discard_summary(
     hh: CurrentHousehold,
     Query(q): Query<discard::SummaryQuery>,
 ) -> AppResult<Json<DiscardSummary>> {
-    Ok(Json(discard::summary(&state.pool, &hh.id, q.days.unwrap_or(30)).await?))
+    Ok(Json(discard::summary(&state.pool, &hh.id, q.days.unwrap_or(30), q.limit.unwrap_or(discard::TOP_NAMES)).await?))
 }
 
 async fn list_quick_adds(

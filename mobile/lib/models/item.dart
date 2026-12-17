@@ -156,6 +156,15 @@ class InventorySummary {
       );
 }
 
+/// 捨てた物の名前ごとの集計
+typedef DiscardedName = ({
+  String name,
+  int times,
+  double? quantity,
+  String unit,
+  DateTime? lastDiscardedAt,
+});
+
 /// この N 日で捨てた物（F-004）
 class DiscardSummary {
   const DiscardSummary({required this.days, required this.count, required this.top});
@@ -165,15 +174,22 @@ class DiscardSummary {
   /// 捨てた回数
   final int count;
 
-  /// よく捨てる物（回数の多い順）
-  final List<({String name, int times})> top;
+  /// よく捨てる物（回数の多い順）。`quantity` は捨てた量の合計（単位がそろわないときは null）
+  final List<DiscardedName> top;
 
   factory DiscardSummary.fromJson(Map<String, dynamic> json) => DiscardSummary(
         days: json['days'] as int,
         count: json['count'] as int,
         top: [
           for (final t in (json['top'] as List? ?? const []))
-            (name: (t as Map<String, dynamic>)['name'] as String, times: t['times'] as int),
+            (
+              name: (t as Map<String, dynamic>)['name'] as String,
+              times: t['times'] as int,
+              // 古いサーバーは量を返さない
+              quantity: (t['quantity'] as num?)?.toDouble(),
+              unit: (t['unit'] as String?) ?? '',
+              lastDiscardedAt: DateTime.tryParse((t['last_discarded_at'] as String?) ?? ''),
+            ),
         ],
       );
 

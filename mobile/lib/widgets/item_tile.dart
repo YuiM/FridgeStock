@@ -45,11 +45,17 @@ class ItemTile extends StatelessWidget {
         children: [
           Icon(item.location.icon, size: 14, color: scheme.outline),
           const SizedBox(width: 4),
+          // 幅が足りないときは場所の名前を切り、数量は必ず見せる（F-028：「野菜室・1…」と切れていた）
           Flexible(
             child: Text(
-              '${item.location.label} · ${item.quantityLabel}',
+              item.location.label,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
+          ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 120),
+            child: Text(' · ${item.quantityLabel}', maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
         ],
       ),

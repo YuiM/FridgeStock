@@ -38,11 +38,16 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
   Future<void> _load() async {
     setState(() => _error = null);
     try {
+      // 捨てた物（F-004）は読めなくてもリストは出す（古いサーバー・電波が弱いとき）
+      final discardsFuture = widget.store.api
+          .fetchDiscardSummary(limit: 100)
+          .then<List<DiscardedName>>((d) => d.top, onError: (_) => const <DiscardedName>[]);
       await widget.quickAdd.load();
       // 場所や検索の絞り込みに関係なく、家族の在庫すべてと比べる
       final stock = await widget.store.api.fetchItems();
+      final discards = await discardsFuture;
       if (!mounted) return;
-      setState(() => _entries = buildShoppingList(widget.quickAdd.all, stock));
+      setState(() => _entries = buildShoppingList(widget.quickAdd.all, stock, discards: discards));
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() => _error = e.message);
@@ -60,7 +65,16 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
   }
 
   Future<void> _buy(ShoppingEntry e) async {
-    final input = e.template.toInput(_today);
+    // 捨てた分を引いた「少なめの量」の提案があれば、その量で入れる（F-004）
+    final base = e.template.toInput(_today);
+    final input = ItemInput(
+      name: base.name,
+      category: base.category,
+      quantity: e.buyQuantity,
+      unit: base.unit,
+      location: base.location,
+      expiryDate: base.expiryDate,
+    );
     setState(() => _busy = true);
     try {
       final outcome = await widget.store.addOrMerge(input);
@@ -150,7 +164,8 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
           child: Text(
             '家族が追加したことがある物のうち、家にない物・少ない物です。'
-            '「買った」を押すと前回と同じ内容で在庫に入ります。',
+            '「買った」を押すと前回と同じ内容で在庫に入ります'
+            '（最近捨てた物は、捨てた分だけ少なめの量で）。',
             style: textTheme.bodySmall,
           ),
         ),
@@ -181,12 +196,30 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
             ? TextStyle(decoration: TextDecoration.lineThrough, color: scheme.outline)
             : null,
       ),
-      subtitle: Text(bought ? '在庫に入れました' : e.detail),
+      subtitle: bought
+          ? const Text('在庫に入れました')
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(e.detail),
+                if (e.lossNote case final note?)
+                  Text(
+                    note,
+                    key: ValueKey('loss-${e.name}'),
+                    style: TextStyle(color: scheme.error),
+                  ),
+              ],
+            ),
+      isThreeLine: !bought && e.lossNote != null,
       trailing: bought
           ? TextButton(onPressed: () => _undo(e), child: const Text('取り消す'))
           : FilledButton.tonal(
               onPressed: _busy ? null : () => _buy(e),
-              child: const Text('買った'),
+              // 少なめの量を提案しているときは、入る量をボタンに出す
+              child: Text(e.suggestedQuantity == null
+                  ? '買った'
+                  : '${formatQuantity(e.buyQuantity)}${e.template.unit}買った'),
             ),
     );
   }

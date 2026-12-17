@@ -148,9 +148,10 @@ class ApiClient {
     await _send(() => _client.delete(_uri('/api/discards/$discardId'), headers: _headers()));
   }
 
-  Future<DiscardSummary> fetchDiscardSummary({int days = 30}) async {
+  /// この [days] 日で捨てた物。[limit] は名前ごとの件数（サーバーの既定は5、上限100）
+  Future<DiscardSummary> fetchDiscardSummary({int days = 30, int? limit}) async {
     final body = await _send(() => _client.get(
-        _uri('/api/discards/summary', {'days': '$days'}),
+        _uri('/api/discards/summary', {'days': '$days', if (limit != null) 'limit': '$limit'}),
         headers: _headers()));
     return DiscardSummary.fromJson(body as Map<String, dynamic>);
   }
