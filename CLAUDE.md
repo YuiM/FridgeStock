@@ -53,4 +53,5 @@
 - テストは、開発 backend（8080）と Web 版（`flutter build web` → 5180）を iPhone シミュレーターの Safari で開いて行う（家族は iPhone のブラウザ版を使っているため、ここがいちばん大事）。Flutter アプリは `fridgestock-app-verify`
 - 無人の回でシミュレーターが起動していない・操作できないときは、内蔵ブラウザ（375px）で同じ通しを行い、シミュレーターは「未検証」と書く。サーバーの起動（`preview_start` が断られたとき）・2台目の端末・日本語の文字切れの確かめ方は `fridgestock-app-verify` の「Web」
 - **家族用サーバー（8090）には書き込まない・止めない**。マージしても家族用サーバーは変わらない。反映（`deploy/home-mac/install.sh`）はユーザーが頼んだときだけ。家族に届けたい変更がたまったら、レポートの「要判断」に書く
+- **PR を作るとき、同じ PR の中で `docs/backlog.md` の「家族に未反映」にその PR の ID（バックログの ID）を足す**（アプリ・backend を変えた PR だけ。README・docs だけの PR は不要）。反映したら、その時点の main の SHA と一緒に「反映済み」に移す（2026-12-18：PR #18 を足し忘れ、未反映が「なし」のままだった）
 - ユーザーが「Go」と言ったら、`daily-improve` を FridgeStock で1周回す
