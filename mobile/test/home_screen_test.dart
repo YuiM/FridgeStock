@@ -869,4 +869,162 @@ void main() {
       expect(find.byKey(const ValueKey('quick-add-牛乳')), findsOneWidget);
     });
   });
+
+  group('店で「家にある？」（F-030）', () {
+    String inDays(int d) {
+      final now = DateTime.now();
+      return formatDate(DateTime(now.year, now.month, now.day).add(Duration(days: d)));
+    }
+
+    Future<QuickAddStore> eggHistory() async {
+      final quickAdd = QuickAddStore(MemoryQuickAddStorage());
+      final now = DateTime.now();
+      await quickAdd.record(ItemInput(
+        name: '卵',
+        category: 'egg',
+        quantity: 10,
+        unit: '個',
+        location: StorageLocation.fridge,
+        expiryDate: DateTime(now.year, now.month, now.day).add(const Duration(days: 14)),
+      ));
+      return quickAdd;
+    }
+
+    Future<void> search(WidgetTester tester, String q) async {
+      await tester.tap(find.byTooltip('検索'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), q);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('家にあれば、件数・合計・いちばん近い期限を出す（読みでも）', (tester) async {
+      await pumpApp(tester, setup: (b) {
+        b.seed('卵', quantity: 4, expiry: inDays(2));
+        b.seed('タマゴ', quantity: 6, expiry: inDays(10), location: 'vegetable');
+      });
+      await search(tester, 'たまご');
+      expect(find.byKey(const ValueKey('stock-check')), findsOneWidget);
+      expect(find.text('家にあります：2件・いちばん近い期限 あと2日（卵）'), findsOneWidget);
+    });
+
+    testWidgets('同じ名前なら合計を出し、場所で絞り込んで見えない物があれば知らせる', (tester) async {
+      await pumpApp(tester, setup: (b) {
+        b.seed('卵', quantity: 4, expiry: inDays(2), location: 'freezer');
+        b.seed('卵', quantity: 6, expiry: inDays(10));
+      });
+      await tester.tap(find.widgetWithText(ChoiceChip, '冷蔵'));
+      await tester.pumpAndSettle();
+      await search(tester, '卵');
+      expect(find.text('家にあります：卵 2件・計 10個・いちばん近い期限 あと2日'), findsOneWidget);
+      expect(find.textContaining('ほかの場所の 1件が見えていません'), findsOneWidget);
+
+      await tester.tap(find.text('すべての場所で見る'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ListTile, '卵'), findsNWidgets(2));
+      expect(find.textContaining('見えていません'), findsNothing);
+    });
+
+    testWidgets('絞り込んだ場所に無くても「条件に合う食材はありません」と言わない', (tester) async {
+      await pumpApp(tester, setup: (b) {
+        b.seed('アイス', location: 'freezer');
+      });
+      await tester.tap(find.widgetWithText(ChoiceChip, '冷蔵'));
+      await tester.pumpAndSettle();
+      await search(tester, 'アイス');
+      expect(find.textContaining('条件に合う食材はありません'), findsNothing);
+      expect(find.textContaining('家にあります：アイス 1個（冷凍）'), findsOneWidget);
+    });
+
+    testWidgets('家になければはっきり言い、前回の内容で「買った」を押せて、取り消せる', (tester) async {
+      final quickAdd = await eggHistory();
+      final (backend, _) = await pumpApp(tester, quickAdd: quickAdd, setup: (b) {
+        b.seed('牛乳');
+      });
+      await search(tester, 'たまご');
+      expect(find.text('「たまご」は家にありません'), findsOneWidget);
+      expect(find.textContaining('卵：前回 10個'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('stock-check-buy')));
+      await tester.pumpAndSettle();
+      expect(backend.items.where((i) => i['name'] == '卵').single['quantity'], 10);
+      expect(find.textContaining('「卵」を在庫に入れました（10個'), findsOneWidget);
+      // 入れたあとは「家にあります」に変わる
+      expect(find.textContaining('家にあります：卵 10個'), findsOneWidget);
+
+      await tester.tap(find.text('取り消す'));
+      await tester.pumpAndSettle();
+      expect(backend.items.where((i) => i['name'] == '卵'), isEmpty);
+    });
+
+    testWidgets('履歴がなければ、名前を入れた追加画面を開ける', (tester) async {
+      tester.view.physicalSize = const Size(1080, 3200);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.reset);
+      await pumpApp(tester, quickAdd: QuickAddStore(MemoryQuickAddStorage()));
+      await search(tester, '牛乳');
+      expect(find.text('「牛乳」は家にありません'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('stock-check-register')));
+      await tester.pumpAndSettle();
+      final field = tester.widget<TextFormField>(find.widgetWithText(TextFormField, '名前'));
+      expect(field.controller!.text, '牛乳');
+      // 目安（F-023）も入っている
+      expect(find.textContaining('目安：'), findsOneWidget);
+    });
+
+    testWidgets('ワンタップで入れたとき、期限の違う前の分が家にあれば知らせる（F-030①）', (tester) async {
+      final quickAdd = QuickAddStore(MemoryQuickAddStorage());
+      final now = DateTime.now();
+      await quickAdd.record(ItemInput(
+        name: '牛乳',
+        category: 'dairy',
+        quantity: 1,
+        unit: '個',
+        location: StorageLocation.fridge,
+        expiryDate: DateTime(now.year, now.month, now.day).add(const Duration(days: 7)),
+      ));
+      await pumpApp(tester, quickAdd: quickAdd, setup: (b) {
+        b.seed('ぎゅうにゅう', expiry: inDays(-2));
+      });
+      await tester.tap(find.byKey(const ValueKey('quick-add-牛乳')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('家に前の分 1個（2日超過）もあります'), findsOneWidget);
+    });
+
+    testWidgets('「買った」を素早く2回押しても1回分だけ入る', (tester) async {
+      final quickAdd = await eggHistory();
+      final (backend, _) = await pumpApp(tester, quickAdd: quickAdd);
+      await search(tester, '卵');
+      final buy = find.byKey(const ValueKey('stock-check-buy'));
+      await tester.tap(buy);
+      await tester.tap(buy, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(backend.items.where((i) => i['name'] == '卵'), hasLength(1));
+      expect(backend.items.single['quantity'], 10);
+      expect(quickAdd.find('卵')!.count, 2);
+    });
+
+    testWidgets('買い物リストの「買った」でも、期限の違う前の分を知らせる（F-030①）', (tester) async {
+      final quickAdd = QuickAddStore(MemoryQuickAddStorage());
+      final now = DateTime.now();
+      await quickAdd.record(ItemInput(
+        name: '牛乳',
+        category: 'dairy',
+        quantity: 4,
+        unit: '個',
+        location: StorageLocation.fridge,
+        expiryDate: DateTime(now.year, now.month, now.day).add(const Duration(days: 7)),
+      ));
+      await pumpApp(tester, quickAdd: quickAdd, setup: (b) {
+        b.seed('牛乳', expiry: inDays(-1)); // 前回 4個 → 残りわずか
+      });
+      await tester.tap(find.byTooltip('買い物リスト'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(
+          of: find.byKey(const ValueKey('shopping-牛乳')), matching: find.text('買った')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('「牛乳」を在庫に入れました'), findsOneWidget);
+      expect(find.textContaining('家に前の分 1個（1日超過）もあります'), findsOneWidget);
+    });
+  });
 }

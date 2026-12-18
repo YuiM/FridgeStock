@@ -7,6 +7,7 @@ import '../models/item.dart';
 import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
 import '../state/session_store.dart';
+import '../state/stock_check.dart';
 import '../widgets/item_tile.dart';
 import '../widgets/quick_add_bar.dart';
 import '../widgets/snack.dart';
@@ -32,6 +33,9 @@ class _HomeScreenState extends State<HomeScreen> {
   final _searchController = TextEditingController();
   bool _searching = false;
   Timer? _debounce;
+
+  /// 「買った」の通信中（二度押しで2回入らないように）
+  bool _buying = false;
 
   @override
   void initState() {
@@ -62,9 +66,16 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _openForm([Item? item]) async {
+  Future<void> _openForm([Item? item, String? initialName]) async {
     final result = await Navigator.of(context).push<Object>(
-      MaterialPageRoute(builder: (_) => ItemFormScreen(store: store, item: item, quickAdd: widget.quickAdd)),
+      MaterialPageRoute(
+        builder: (_) => ItemFormScreen(
+          store: store,
+          item: item,
+          quickAdd: widget.quickAdd,
+          initialName: initialName,
+        ),
+      ),
     );
     if (!mounted) return;
     if (result is DiscardRequest && item != null) {
@@ -96,6 +107,39 @@ class _HomeScreenState extends State<HomeScreen> {
       _showSnack('「${before.name}」を元に戻しました（${before.quantityLabel}）');
     } on ApiException catch (e) {
       _showSnack(e.message);
+    }
+  }
+
+  /// 店で検索して「家にありません」のとき、前回と同じ内容でそのまま在庫に入れる（F-030②）
+  Future<void> _buy(QuickAddTemplate t) async {
+    final quickAdd = widget.quickAdd;
+    if (quickAdd == null || _buying) return;
+    final now = DateTime.now();
+    final input = t.toInput(DateTime(now.year, now.month, now.day));
+    setState(() => _buying = true);
+    try {
+      final outcome = await store.addOrMerge(input);
+      final previous = await quickAdd.record(input);
+      final expiry = input.expiryDate == null ? '期限なし' : '期限 ${formatDateJa(input.expiryDate!)}';
+      _showSnack(
+        '「${t.name}」を在庫に入れました（${formatQuantity(input.quantity)}${input.unit}・$expiry）',
+        action: SnackBarAction(
+          label: '取り消す',
+          onPressed: () async {
+            try {
+              await store.undoQuickAdd(outcome);
+              await quickAdd.undo(t.name, previous);
+              _showSnack('「${t.name}」の追加を取り消しました');
+            } on ApiException catch (e) {
+              _showSnack(e.message);
+            }
+          },
+        ),
+      );
+    } on ApiException catch (e) {
+      _showSnack(e.message);
+    } finally {
+      if (mounted) setState(() => _buying = false);
     }
   }
 
@@ -228,7 +272,23 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ];
     }
+    // 検索中は、まず「家にある？」に答える（F-030②：店で重複して買わない・買い忘れない）
+    final check = store.stockCheck;
+    final header = check == null
+        ? null
+        : SliverToBoxAdapter(
+            child: _StockCheckCard(
+              check: check,
+              filter: store.locationFilter,
+              history: check.inStock ? null : historyFor(check.query, widget.quickAdd?.all ?? const []),
+              discards: store.discards,
+              onShowAll: () => store.setLocationFilter(null),
+              onBuy: _buying ? null : _buy,
+              onRegister: () => _openForm(null, check.query),
+            ),
+          );
     if (!store.loading && store.items.isEmpty) {
+      if (header != null) return [header];
       final filtered = store.locationFilter != null || store.query.isNotEmpty;
       return [
         SliverFillRemaining(
@@ -242,6 +302,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     final today = DateTime.now();
     return [
+      ?header,
       SliverList.separated(
         itemCount: store.items.length,
         separatorBuilder: (_, _) => const Divider(height: 1, indent: 72),
@@ -391,6 +452,108 @@ class _Message extends StatelessWidget {
             const SizedBox(height: 12),
             Text(text, textAlign: TextAlign.center),
             if (action != null) ...[const SizedBox(height: 16), action!],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 検索したときの「家にある？」の答え（F-030②）。
+/// 家にあれば合計と一番近い期限、場所で絞り込んでいて見えていない物があれば知らせる。
+/// 家になければはっきり「家にありません」と言い、前回の内容でそのまま「買った」を押せる
+class _StockCheckCard extends StatelessWidget {
+  const _StockCheckCard({
+    required this.check,
+    required this.filter,
+    required this.history,
+    required this.discards,
+    required this.onShowAll,
+    required this.onBuy,
+    required this.onRegister,
+  });
+
+  final StockCheck check;
+  final StorageLocation? filter;
+  final QuickAddTemplate? history;
+  final DiscardSummary? discards;
+  final VoidCallback onShowAll;
+  /// null なら押せない（「買った」の通信中）
+  final ValueChanged<QuickAddTemplate>? onBuy;
+  final VoidCallback onRegister;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final hidden = check.hiddenBy(filter);
+    final t = history;
+    // 最近捨てた物なら一言（買いすぎないように。F-004）
+    final discarded = t == null
+        ? null
+        : discards?.top.where((d) => d.name.trim().toLowerCase() == t.name.trim().toLowerCase()).firstOrNull;
+    return Card(
+      key: const ValueKey('stock-check'),
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      color: check.inStock ? scheme.primaryContainer : scheme.surfaceContainerHighest,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  check.inStock ? Icons.check_circle_outline : Icons.remove_shopping_cart_outlined,
+                  color: check.inStock ? scheme.primary : scheme.outline,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    check.label(DateTime.now()),
+                    style: text.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            if (hidden > 0) ...[
+              const SizedBox(height: 4),
+              Text('「${filter!.label}」で絞り込み中のため、ほかの場所の $hidden件が見えていません', style: text.bodySmall),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(onPressed: onShowAll, child: const Text('すべての場所で見る')),
+              ),
+            ],
+            if (!check.inStock) ...[
+              if (t != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  '${t.name}：${lastBoughtLabel(t)}'
+                  '${discarded == null ? '' : '・この${discards!.days}日で${discarded.times}回捨てています'}',
+                  style: text.bodySmall,
+                ),
+              ],
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  if (t != null)
+                    FilledButton.icon(
+                      key: const ValueKey('stock-check-buy'),
+                      onPressed: onBuy == null ? null : () => onBuy!(t),
+                      icon: const Icon(Icons.add_shopping_cart),
+                      label: Text('買った（${formatQuantity(t.quantity)}${t.unit}）'),
+                    ),
+                  OutlinedButton(
+                    key: const ValueKey('stock-check-register'),
+                    onPressed: onRegister,
+                    child: Text(t == null ? '「${check.query.trim()}」を登録する' : '内容を変えて登録'),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),

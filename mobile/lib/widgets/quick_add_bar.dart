@@ -4,6 +4,7 @@ import '../api/api_client.dart';
 import '../models/item.dart';
 import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
+import '../state/stock_check.dart';
 import 'snack.dart';
 
 /// 「よく買う物」の候補。タップで前回と同じ内容をすぐ追加し、長押しで候補から外す。
@@ -57,10 +58,13 @@ class _QuickAddBarState extends State<QuickAddBar> {
           ? '期限なし'
           : '期限 ${formatDateJa(input.expiryDate!)}';
       final added = '${formatQuantity(input.quantity)}${input.unit}';
+      // 期限の違う前の分が家にあれば知らせる（F-030①：先に使う・片付けるのを忘れない）
+      final older = olderStockNote(outcome.others, _today);
       _snack(
-        outcome.merged
-            ? '「${t.name}」を$added足しました（合計 ${outcome.item.quantityLabel}・$expiry）'
-            : '「${t.name}」を追加しました（$added・$expiry）',
+        (outcome.merged
+                ? '「${t.name}」を$added足しました（合計 ${outcome.item.quantityLabel}・$expiry）'
+                : '「${t.name}」を追加しました（$added・$expiry）') +
+            (older == null ? '' : '。$older'),
         action: SnackBarAction(
           label: '取り消す',
           onPressed: () => _undo(t.name, outcome, previous),

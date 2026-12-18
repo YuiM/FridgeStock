@@ -6,6 +6,7 @@ import '../models/item.dart';
 import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
 import '../state/shopping_list.dart';
+import '../state/stock_check.dart';
 import '../widgets/snack.dart';
 
 /// 買い物リスト（F-005 段階1）。
@@ -82,8 +83,10 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
       if (!mounted) return;
       setState(() => _bought[e.name] = (outcome, previous));
       final expiry = input.expiryDate == null ? '期限なし' : '期限 ${formatDateJa(input.expiryDate!)}';
+      final older = olderStockNote(outcome.others, _today);
       _snack(
-        '「${e.name}」を在庫に入れました（${formatQuantity(input.quantity)}${input.unit}・$expiry）',
+        '「${e.name}」を在庫に入れました（${formatQuantity(input.quantity)}${input.unit}・$expiry）'
+        '${older == null ? '' : '。$older'}',
         action: SnackBarAction(label: '取り消す', onPressed: () => _undo(e)),
       );
     } on ApiException catch (err) {
