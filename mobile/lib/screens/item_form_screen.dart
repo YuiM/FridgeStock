@@ -28,7 +28,7 @@ List<double> partialDiscardChoices(double quantity) {
 /// 追加・編集画面。保存・削除に成功したらスナックバー用のメッセージを返して閉じる。
 /// 「捨てた」を押したら [DiscardRequest] を返して閉じる。
 class ItemFormScreen extends StatefulWidget {
-  const ItemFormScreen({super.key, required this.store, this.item, this.quickAdd});
+  const ItemFormScreen({super.key, required this.store, this.item, this.quickAdd, this.initialName});
 
   final InventoryStore store;
 
@@ -37,6 +37,9 @@ class ItemFormScreen extends StatefulWidget {
 
   /// null なら新規追加
   final Item? item;
+
+  /// 新規追加のとき、名前欄に最初から入れておく（検索で「家にありません」から開いたとき。F-030②）
+  final String? initialName;
 
   @override
   State<ItemFormScreen> createState() => _ItemFormScreenState();
@@ -69,7 +72,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
   void initState() {
     super.initState();
     final item = widget.item;
-    _name = TextEditingController(text: item?.name ?? '');
+    _name = TextEditingController(text: item?.name ?? widget.initialName?.trim() ?? '');
     _quantity = TextEditingController(text: formatQuantity(item?.quantity ?? 1));
     _unit = TextEditingController(text: item?.unit ?? '個');
     _note = TextEditingController(text: item?.note ?? '');
@@ -78,6 +81,12 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
     _expiry = item?.expiryDate;
     if (!_isEdit) {
       _name.addListener(_applyGuess);
+      // 名前を入れて開いたときも目安を入れる（最初のフレームのあと：initState では setState できない）
+      if (_name.text.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _applyGuess();
+        });
+      }
       _loadStock();
     }
   }

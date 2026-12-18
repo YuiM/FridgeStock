@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../api/api_client.dart';
 import '../models/food_guide.dart';
 import '../models/item.dart';
+import 'stock_check.dart';
 
 /// 在庫一覧の状態。画面はこれを ListenableBuilder で購読する。
 class InventoryStore extends ChangeNotifier {
@@ -25,6 +26,9 @@ class InventoryStore extends ChangeNotifier {
   StorageLocation? locationFilter;
   String query = '';
 
+  /// 検索中の「家にある？」の答え（F-030②）。場所の絞り込みに関係なく家族の在庫すべてから。検索していなければ null
+  StockCheck? stockCheck;
+
   int _requestId = 0;
 
   Future<void> refresh() async {
@@ -38,15 +42,20 @@ class InventoryStore extends ChangeNotifier {
       final results = await Future.wait([
         // 検索は端末で絞る（F-021）：サーバーの検索は文字の部分一致だけで、
         // 「たまご」で「卵」・「ぎゅうにゅう」で「牛乳」が出ないため。家族の在庫は多くても数百件
-        api.fetchItems(location: locationFilter),
+        // 場所も端末で絞る（F-030②：検索では、絞り込んだ場所以外にあるかも知らせるため）
+        api.fetchItems(),
         api.fetchSummary(),
       ]);
       // 古いリクエストの結果で上書きしない
       if (requestId != _requestId) return;
       final q = query;
-      items = (results[0] as List<Item>)
+      final all = results[0] as List<Item>;
+      final loc = locationFilter;
+      items = all
+          .where((i) => loc == null || i.location == loc)
           .where((i) => FoodGuide.matchesQuery(i.name, q))
           .toList();
+      stockCheck = q.trim().isEmpty ? null : checkStock(q, all);
       summary = results[1] as InventorySummary;
       final d = await discardsFuture;
       if (requestId != _requestId) return;
@@ -69,6 +78,7 @@ class InventoryStore extends ChangeNotifier {
     items = const [];
     summary = null;
     discards = null;
+    stockCheck = null;
     error = null;
     loading = false;
     locationFilter = null;
@@ -94,7 +104,8 @@ class InventoryStore extends ChangeNotifier {
   /// よく買う物のワンタップ追加。同じ名前・単位・場所・期限の在庫があれば、
   /// 行を増やさずその数量に足す（期限が違う物は家族が分けて管理したいので別の行にする）。
   Future<QuickAddOutcome> addOrMerge(ItemInput input) async {
-    final candidates = await api.fetchItems(query: input.name);
+    // 家族の在庫すべてを読む：表記ゆれ・読みが違う前の分（F-030①）も知らせるため
+    final candidates = await api.fetchItems();
     Item? same;
     for (final i in candidates) {
       if (isSameStock(i, input)) {
@@ -105,11 +116,13 @@ class InventoryStore extends ChangeNotifier {
     final item = same == null
         ? await api.createItem(input)
         : await api.setQuantity(same.id, same.quantity + input.quantity);
+    final others = sameFoodInStock(input.name, candidates).where((i) => i.id != same?.id).toList();
     await refresh();
     return QuickAddOutcome(
       item: item,
       added: input.quantity,
       previousQuantity: same?.quantity,
+      others: others,
     );
   }
 
@@ -203,7 +216,11 @@ class QuickAddOutcome {
     required this.item,
     required this.added,
     this.previousQuantity,
+    this.others = const [],
   });
+
+  /// 家にある前の分（同じ物で期限や場所が違う在庫。F-030①）。期限の近い順
+  final List<Item> others;
 
   /// 追加した（または数量を足した）在庫
   final Item item;
@@ -244,13 +261,5 @@ List<Item> sameFoodInStock(String name, Iterable<Item> stock) {
     return names.contains(key) && names.contains(k);
   }
 
-  final found = stock.where(same).toList()
-    ..sort((a, b) {
-      final ea = a.expiryDate, eb = b.expiryDate;
-      if (ea == null && eb == null) return 0;
-      if (ea == null) return 1;
-      if (eb == null) return -1;
-      return ea.compareTo(eb);
-    });
-  return found;
+  return stock.where(same).toList()..sort(compareByExpiry);
 }
