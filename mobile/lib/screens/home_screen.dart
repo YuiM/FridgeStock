@@ -34,6 +34,9 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _searching = false;
   Timer? _debounce;
 
+  /// 「買った」の通信中（二度押しで2回入らないように）
+  bool _buying = false;
+
   @override
   void initState() {
     super.initState();
@@ -110,9 +113,10 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 店で検索して「家にありません」のとき、前回と同じ内容でそのまま在庫に入れる（F-030②）
   Future<void> _buy(QuickAddTemplate t) async {
     final quickAdd = widget.quickAdd;
-    if (quickAdd == null) return;
+    if (quickAdd == null || _buying) return;
     final now = DateTime.now();
     final input = t.toInput(DateTime(now.year, now.month, now.day));
+    setState(() => _buying = true);
     try {
       final outcome = await store.addOrMerge(input);
       final previous = await quickAdd.record(input);
@@ -134,6 +138,8 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     } on ApiException catch (e) {
       _showSnack(e.message);
+    } finally {
+      if (mounted) setState(() => _buying = false);
     }
   }
 
@@ -277,7 +283,7 @@ class _HomeScreenState extends State<HomeScreen> {
               history: check.inStock ? null : historyFor(check.query, widget.quickAdd?.all ?? const []),
               discards: store.discards,
               onShowAll: () => store.setLocationFilter(null),
-              onBuy: _buy,
+              onBuy: _buying ? null : _buy,
               onRegister: () => _openForm(null, check.query),
             ),
           );
@@ -472,7 +478,8 @@ class _StockCheckCard extends StatelessWidget {
   final QuickAddTemplate? history;
   final DiscardSummary? discards;
   final VoidCallback onShowAll;
-  final ValueChanged<QuickAddTemplate> onBuy;
+  /// null なら押せない（「買った」の通信中）
+  final ValueChanged<QuickAddTemplate>? onBuy;
   final VoidCallback onRegister;
 
   @override
@@ -535,7 +542,7 @@ class _StockCheckCard extends StatelessWidget {
                   if (t != null)
                     FilledButton.icon(
                       key: const ValueKey('stock-check-buy'),
-                      onPressed: () => onBuy(t),
+                      onPressed: onBuy == null ? null : () => onBuy!(t),
                       icon: const Icon(Icons.add_shopping_cart),
                       label: Text('買った（${formatQuantity(t.quantity)}${t.unit}）'),
                     ),
