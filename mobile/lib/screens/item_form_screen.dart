@@ -7,6 +7,7 @@ import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
 import '../widgets/item_tile.dart' show expiryColor;
 import '../widgets/quick_add_bar.dart';
+import '../widgets/remeasure_on_fonts_load.dart';
 import '../widgets/snack.dart';
 
 /// 編集画面で「捨てた」を押したときに返す（捨てる処理と取り消しはホームが行う）
@@ -395,13 +396,13 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                   runSpacing: 4,
                   children: [
                     for (final o in options)
-                      ActionChip(
+                      RemeasureOnFontsLoad(child: ActionChip(
                         key: ValueKey('name-option-${o.name}'),
                         avatar: Text(Category.of(o.category).emoji),
                         label: Text(o.name),
                         visualDensity: VisualDensity.compact,
                         onPressed: _saving ? null : () => _pickName(o.name),
-                      ),
+                      )),
                   ],
                 ),
               ),
@@ -504,14 +505,14 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
               spacing: 6,
               children: [
                 for (final u in _unitSuggestions)
-                  ActionChip(
+                  RemeasureOnFontsLoad(child: ActionChip(
                     label: Text(u),
                     visualDensity: VisualDensity.compact,
                     onPressed: () {
                       _touch(_Field.unit);
                       setState(() => _unit.text = u);
                     },
-                  ),
+                  )),
               ],
             ),
             const SizedBox(height: 24),
@@ -558,14 +559,14 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                   ('2週間後', 14),
                   ('1ヶ月後', 30),
                 ])
-                  ActionChip(
+                  RemeasureOnFontsLoad(child: ActionChip(
                     label: Text(label),
                     visualDensity: VisualDensity.compact,
                     onPressed: () {
                       _touch(_Field.expiry);
                       setState(() => _expiry = _today.add(Duration(days: days)));
                     },
-                  ),
+                  )),
               ],
             ),
             const SizedBox(height: 24),

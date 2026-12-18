@@ -5,6 +5,7 @@ import '../models/item.dart';
 import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
 import '../state/stock_check.dart';
+import 'remeasure_on_fonts_load.dart';
 import 'snack.dart';
 
 /// 「よく買う物」の候補。タップで前回と同じ内容をすぐ追加し、長押しで候補から外す。
@@ -135,14 +136,14 @@ class _QuickAddBarState extends State<QuickAddBar> {
       onLongPressHint: '候補から外す',
       child: GestureDetector(
         onLongPress: () => _confirmForget(t),
-        child: ActionChip(
+        child: RemeasureOnFontsLoad(child: ActionChip(
           key: ValueKey('quick-add-${t.name}'),
           avatar: n != null
               ? const Icon(Icons.check, size: 18)
               : Text(Category.of(t.category).emoji),
           label: Text(n != null && n > 1 ? '${t.name} ×$n' : t.name),
           onPressed: (_busy || !widget.enabled) ? null : () => _add(t),
-        ),
+        )),
       ),
     );
   }
