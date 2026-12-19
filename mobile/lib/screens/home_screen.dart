@@ -10,6 +10,7 @@ import '../state/session_store.dart';
 import '../state/stock_check.dart';
 import '../widgets/item_tile.dart';
 import '../widgets/quick_add_bar.dart';
+import '../widgets/remeasure_on_fonts_load.dart';
 import '../widgets/snack.dart';
 import 'household_screen.dart';
 import 'item_form_screen.dart';
@@ -419,12 +420,12 @@ class _LocationFilter extends StatelessWidget {
           for (final loc in options)
             Padding(
               padding: const EdgeInsets.only(right: 8),
-              child: ChoiceChip(
+              child: RemeasureOnFontsLoad(child: ChoiceChip(
                 avatar: loc == null ? null : Icon(loc.icon, size: 18),
                 label: Text(loc?.label ?? 'すべて'),
                 selected: selected == loc,
                 onSelected: (_) => onSelected(loc),
-              ),
+              )),
             ),
         ],
       ),

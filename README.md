@@ -62,7 +62,7 @@ flowchart LR
 | macOS デスクトップ | ✅ 在庫・家族機能とも | アプリを起動して操作 |
 | Web 管理画面（PC・スマホ幅 320px〜） | ✅ 在庫・家族機能とも | ブラウザで操作 |
 | ブラウザ版（iPhone の Safari、Flutter Web） | ✅ 家族が毎日使用中 | 開発用 backend と Web 版で確認 |
-| 自動テスト | ✅ CI で毎回すべて成功 | backend（`cargo test`・clippy）/ mobile（`flutter analyze`・`flutter test` 112 件）/ web（lint・テスト 15 件）。2026-12-19 時点 |
+| 自動テスト | ✅ CI で毎回すべて成功 | backend（`cargo test` 30 件・clippy）/ mobile（`flutter analyze`・`flutter test` 115 件）/ web（lint・テスト 15 件）。2026-12-19 時点 |
 
 ## 構成
 
@@ -142,5 +142,5 @@ cd web && npm install && npm run dev
 - **家族の削除が画面からできない** … API（`DELETE /api/household`）はあるが、アプリと Web にボタンがない
 - **回数制限の記録がメモリ上だけ** … サーバーを再起動すると消える。複数台で動かすなら Redis などで共有が必要
 - **リバースプロキシの後ろでの実 IP** … プロキシの後ろに置くと全員が同じ IP 扱いになり、回数制限が全員まとめてかかる
-- **Flutter Web の日本語ボタン切れ** … ブラウザ版（Flutter Web）だけで、日本語のボタンの文字が切れることがある
+- **ブラウザ版の読み込み直後の豆腐** … ブラウザ版（Flutter Web）は日本語のフォントをあとから読むため、開いて約2秒は日本語が □ になる（バックログ F-008・F-017。日本語フォントの同梱で直す予定）。チップの文字が切れたままになる問題は 2026-12-19 に直した
 - **誰が操作したかの記録はない** … 招待コード方式のため個人を区別しない
