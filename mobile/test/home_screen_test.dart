@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fridgestock/api/api_client.dart';
 import 'package:fridgestock/main.dart';
+import 'package:fridgestock/screens/home_screen.dart';
 import 'package:fridgestock/models/item.dart';
 import 'package:fridgestock/state/inventory_store.dart';
 import 'package:fridgestock/state/quick_add_store.dart';
@@ -16,6 +17,12 @@ class FakeBackend {
   final items = <Map<String, dynamic>>[];
   int _seq = 0;
   int patchCount = 0;
+
+  /// true のあいだ、サーバーが一時的に落ちている（電波が悪い）ことを真似る
+  bool down = false;
+
+  /// 在庫一覧を読まれた回数（F-033：読み直しの回数を数える）
+  int itemsFetches = 0;
 
   /// 捨てた記録（F-004）。null にすると捨てた物の API がない古いサーバーを真似る
   List<Map<String, dynamic>>? discards = [];
@@ -39,6 +46,7 @@ class FakeBackend {
           }
           return _json(_session());
         }
+        if (down) return _json({'error': 'サーバーにつながりません'}, 503);
         final auth = req.headers['authorization'];
         if (auth == null || !tokens.contains(auth.replaceFirst('Bearer ', ''))) {
           return _json({'error': '家族に参加していないか、参加が取り消されています'}, 401);
@@ -53,6 +61,7 @@ class FakeBackend {
           return http.Response('', 204);
         }
         if (req.method == 'GET' && path == '/api/items') {
+          itemsFetches++;
           final loc = req.url.queryParameters['location'];
           final q = req.url.queryParameters['q'];
           return _json(items
@@ -1025,6 +1034,99 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('「牛乳」を在庫に入れました'), findsOneWidget);
       expect(find.textContaining('家に前の分 1個（1日超過）もあります'), findsOneWidget);
+    });
+  });
+
+  group('家族の変更がすぐ届く（F-033）', () {
+    testWidgets('ほかの端末で足した物が、操作しなくても一定時間ごとに出る', (tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('牛乳'));
+      expect(find.text('コーラ'), findsNothing);
+
+      backend.seed('コーラ'); // 家族の別の端末が足した
+      await tester.pump(familySyncInterval);
+      await tester.pumpAndSettle();
+      expect(find.text('コーラ'), findsOneWidget);
+      // 読み込み中の帯は出さない（一覧はそのまま）
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+    });
+
+    testWidgets('画面に触れた直後は一定時間ごとの読み直しを待つ（押そうとした行を動かさない）', (tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('牛乳'));
+      backend.seed('コーラ');
+      await tester.pump(familySyncInterval - const Duration(seconds: 2));
+      await tester.tapAt(tester.getCenter(find.byType(AppBar)));
+      final before = backend.itemsFetches;
+      // ここで一定時間になるが、触れて2秒なので読まない
+      await tester.pump(const Duration(seconds: 2));
+      expect(backend.itemsFetches, before);
+      expect(find.text('コーラ'), findsNothing);
+
+      await tester.pump(familySyncInterval);
+      await tester.pumpAndSettle();
+      expect(find.text('コーラ'), findsOneWidget);
+    });
+
+    testWidgets('アプリ（Safari のタブ）に戻ったときに読み直す',(tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('牛乳'));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      // 裏にいるあいだは一定時間たっても読まない
+      final before = backend.itemsFetches;
+      await tester.pump(familySyncInterval);
+      expect(backend.itemsFetches, before);
+
+      backend.items.clear(); // 家族が使い切った
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.text('牛乳'), findsNothing);
+      expect(find.textContaining('まだ食材がありません'), findsOneWidget);
+    });
+
+    testWidgets('家族画面から戻ったときに読み直し、開いているあいだは読まない', (tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('牛乳'));
+      await tester.tap(find.byTooltip('家族'));
+      await tester.pumpAndSettle();
+      backend.seed('納豆');
+      final before = backend.itemsFetches;
+      await tester.pump(familySyncInterval);
+      await tester.pumpAndSettle();
+      expect(backend.itemsFetches, before);
+
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.text('納豆'), findsOneWidget);
+    });
+
+    testWidgets('読み直しに失敗しても、出ている一覧を消さずエラーも出さない', (tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('牛乳'));
+      backend.down = true;
+      await tester.pump(familySyncInterval);
+      await tester.pumpAndSettle();
+      expect(find.text('牛乳'), findsOneWidget);
+      expect(find.text('再読み込み'), findsNothing);
+
+      // つながったら次の機会に届く
+      backend.down = false;
+      backend.seed('豆腐');
+      await tester.pump(familySyncInterval);
+      await tester.pumpAndSettle();
+      expect(find.text('豆腐'), findsOneWidget);
+    });
+
+    testWidgets('検索中でも、家族が使い切った物は「家にありません」に変わる', (tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('卵', quantity: 2));
+      await tester.tap(find.byTooltip('検索'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'たまご');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('家にあります'), findsOneWidget);
+
+      backend.items.clear();
+      await tester.pump(familySyncInterval);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('家にありません'), findsOneWidget);
     });
   });
 }

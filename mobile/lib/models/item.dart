@@ -104,6 +104,10 @@ class Item {
   }
 
   String get quantityLabel => '${formatQuantity(quantity)}$unit';
+
+  /// 中身を比べるための文字列（家族の変更を読み直したとき、変わったかどうかを見る。F-033）
+  String get signature =>
+      [id, name, category, quantity, unit, location.name, expiryDate?.toIso8601String(), note].join('\u0000');
 }
 
 /// 追加・更新時に送る内容
@@ -192,6 +196,13 @@ class DiscardSummary {
             ),
         ],
       );
+
+  /// 中身を比べるための文字列（F-033）
+  String get signature => [
+        days,
+        count,
+        for (final t in top) '${t.name}/${t.times}/${t.quantity}/${t.unit}/${t.lastDiscardedAt?.toIso8601String()}',
+      ].join('\u0000');
 
   /// ホームに出す1行。捨てていなければ null
   String? get label {
