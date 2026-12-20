@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_client.dart';
@@ -15,6 +16,12 @@ import '../widgets/snack.dart';
 import 'household_screen.dart';
 import 'item_form_screen.dart';
 import 'shopping_screen.dart';
+
+/// 家族の変更を読み直す間隔（F-033）。ホームを開いていて、アプリが前に出ているときだけ
+const familySyncInterval = Duration(seconds: 30);
+
+/// 画面に触れてからこの時間は、一定時間ごとの読み直しを待つ（押そうとした行が動かないように。F-035）
+const familySyncTouchPause = Duration(seconds: 5);
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.store, required this.session, this.quickAdd});
@@ -38,6 +45,13 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 「買った」の通信中（二度押しで2回入らないように）
   bool _buying = false;
 
+  /// 家族の変更を取りに行く（F-033）：アプリに戻ったとき・一定時間ごと
+  late final AppLifecycleListener _lifecycle;
+  Timer? _syncTimer;
+
+  /// 画面に触れてから [familySyncTouchPause] のあいだ動いているタイマー
+  Timer? _touchPause;
+
   @override
   void initState() {
     super.initState();
@@ -45,10 +59,40 @@ class _HomeScreenState extends State<HomeScreen> {
     store.reset();
     store.refresh();
     widget.quickAdd?.load();
+    // Web 版（家族は iPhone の Safari）では、タブ・アプリを切り替えて戻ったときに onResume が来る
+    _lifecycle = AppLifecycleListener(onResume: _syncFromFamily);
+    _syncTimer = Timer.periodic(familySyncInterval, (_) => _onSyncTick());
+  }
+
+  /// 家族のほかの端末で足した・使った物を読み直す（F-033）。読み込み中の表示は出さない
+  void _syncFromFamily() {
+    if (!mounted) return;
+    store.refreshQuietly();
+    widget.quickAdd?.refresh();
+  }
+
+  void _onSyncTick() {
+    if (!mounted) return;
+    // 追加画面・家族画面などを開いているあいだは読まない（戻ったときに読む）
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    final state = SchedulerBinding.instance.lifecycleState;
+    if (state != null && state != AppLifecycleState.resumed) return;
+    // 触っている最中は行を動かさない
+    if (_touchPause?.isActive ?? false) return;
+    _syncFromFamily();
+  }
+
+  /// ほかの画面から戻ったら、そのあいだの家族の変更を読む
+  Future<void> _pushAndSync(Route<void> route) async {
+    await Navigator.of(context).push(route);
+    _syncFromFamily();
   }
 
   @override
   void dispose() {
+    _syncTimer?.cancel();
+    _touchPause?.cancel();
+    _lifecycle.dispose();
     _debounce?.cancel();
     _searchController.dispose();
     super.dispose();
@@ -177,6 +221,16 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return Listener(
+      onPointerDown: (_) {
+        _touchPause?.cancel();
+        _touchPause = Timer(familySyncTouchPause, () {});
+      },
+      child: _buildScaffold(context),
+    );
+  }
+
+  Widget _buildScaffold(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: _searching
@@ -204,7 +258,7 @@ class _HomeScreenState extends State<HomeScreen> {
             IconButton(
               tooltip: '買い物リスト',
               icon: const Icon(Icons.shopping_cart_outlined),
-              onPressed: () => Navigator.of(context).push(
+              onPressed: () => _pushAndSync(
                 MaterialPageRoute(
                   builder: (_) => ShoppingScreen(store: store, quickAdd: widget.quickAdd!),
                 ),
@@ -213,7 +267,7 @@ class _HomeScreenState extends State<HomeScreen> {
           IconButton(
             tooltip: '家族',
             icon: const Icon(Icons.group_outlined),
-            onPressed: () => Navigator.of(context).push(
+            onPressed: () => _pushAndSync(
               MaterialPageRoute(builder: (_) => HouseholdScreen(session: widget.session)),
             ),
           ),

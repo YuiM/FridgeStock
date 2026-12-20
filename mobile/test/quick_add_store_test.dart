@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fridgestock/api/api_client.dart';
 import 'package:fridgestock/models/item.dart';
@@ -9,6 +11,9 @@ class FakeRemote implements QuickAddRemote {
   final List<String> calls = [];
   int? failWith;
 
+  /// 指定すると、一覧の取得がこれを待つ（読み直しの途中に操作が入る場合を真似る）
+  Completer<void>? holdFetch;
+
   void _check(String call) {
     calls.add(call);
     if (failWith != null) throw ApiException('fail', statusCode: failWith);
@@ -19,7 +24,9 @@ class FakeRemote implements QuickAddRemote {
   @override
   Future<List<QuickAddTemplate>> fetch() async {
     _check('fetch');
-    return _sorted;
+    final snapshot = _sorted;
+    if (holdFetch != null) await holdFetch!.future;
+    return snapshot;
   }
 
   @override
@@ -157,6 +164,61 @@ void main() {
     expect(names, hasLength(QuickAddStore.maxEntries));
     expect(names.contains('品0'), isFalse);
     expect(names.contains('品${QuickAddStore.maxEntries + 4}'), isTrue);
+  });
+
+  group('家族の変更がすぐ届く（F-033）での読み直し', () {
+    test('読み直しの途中に追加しても、古い一覧で上書きしない', () async {
+      final remote = FakeRemote()..server['牛乳'] = _template('牛乳', count: 2);
+      final store = QuickAddStore(MemoryQuickAddStorage(), remote: remote);
+      await store.load();
+
+      remote.holdFetch = Completer<void>();
+      final syncing = store.refresh(); // 30秒ごとの読み直しが通信中
+      await store.record(_input('牛乳'), now: now); // その間に「買った」
+      expect(store.suggestions().single.count, 3);
+      remote.holdFetch!.complete();
+      await syncing;
+      expect(store.suggestions().single.count, 3, reason: '取得し始めたときの一覧（2回）に戻さない');
+
+      remote.holdFetch = null;
+      await store.refresh();
+      expect(store.suggestions().single.count, 3);
+    });
+
+    test('読み直しの途中に候補から外しても、外した物が戻ってこない', () async {
+      final remote = FakeRemote()..server['牛乳'] = _template('牛乳', count: 2);
+      final store = QuickAddStore(MemoryQuickAddStorage(), remote: remote);
+      await store.load();
+
+      remote.holdFetch = Completer<void>();
+      final syncing = store.refresh();
+      await store.forget('牛乳');
+      remote.holdFetch!.complete();
+      await syncing;
+      expect(store.suggestions(), isEmpty);
+    });
+
+    test('中身が変わらない読み直しでは描き直さず、端末の写しも書き直さない', () async {
+      final storage = MemoryQuickAddStorage();
+      final remote = FakeRemote()..server['牛乳'] = _template('牛乳', count: 2);
+      final store = QuickAddStore(storage, remote: remote);
+      await store.load();
+      var notified = 0;
+      store.addListener(() => notified++);
+      final saved = storage.value;
+      storage.value = null;
+
+      await store.refresh();
+      await store.refresh();
+      expect(notified, 0);
+      expect(storage.value, isNull);
+
+      remote.server['卵'] = _template('卵', count: 1);
+      await store.refresh();
+      expect(notified, 1);
+      expect(storage.value, isNotNull);
+      expect(saved, isNotNull);
+    });
   });
 
   group('家族で共有（F-013）', () {

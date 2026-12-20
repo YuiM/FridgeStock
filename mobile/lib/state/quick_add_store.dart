@@ -189,6 +189,10 @@ class QuickAddStore extends ChangeNotifier {
   bool _remoteUnsupported = false;
   Future<void>? _syncing;
 
+  /// この端末で履歴を変えた回数。読み直しの途中に自分の操作があったら、
+  /// 古い家族の一覧で上書きしないために比べる（F-033 で30秒ごとに読み直すようになったため）
+  int _version = 0;
+
   /// 家族の履歴を使っているか
   bool get _shared => remote != null && !_remoteUnsupported && _imported;
 
@@ -224,6 +228,7 @@ class QuickAddStore extends ChangeNotifier {
   }
 
   Future<void> _sync(QuickAddRemote r) async {
+    final version = _version;
     try {
       final List<QuickAddTemplate> list;
       if (_imported) {
@@ -234,6 +239,11 @@ class QuickAddStore extends ChangeNotifier {
         _imported = true;
         await storage.markImported();
       }
+      // 読み直しの途中に追加・取り消し・候補から外すがあったら、古い一覧で上書きしない（次の読み直しで最新になる）
+      if (version != _version) return;
+      // 中身が同じなら描き直さず、端末の写しも書き直さない
+      String encode(Iterable<QuickAddTemplate> ts) => jsonEncode([for (final t in ts) t.toJson()]);
+      if (encode(list) == encode(_byKey.values)) return;
       _byKey
         ..clear()
         ..addEntries(list.map((t) => MapEntry(keyOf(t.name), t)));
@@ -343,6 +353,7 @@ class QuickAddStore extends ChangeNotifier {
       await storage.clear();
       return;
     }
+    _version++;
     _byKey.clear();
     await storage.clear();
     notifyListeners();
@@ -358,6 +369,7 @@ class QuickAddStore extends ChangeNotifier {
   }
 
   Future<void> _save() async {
+    _version++;
     notifyListeners();
     try {
       await storage.write(jsonEncode([for (final t in _byKey.values) t.toJson()]));

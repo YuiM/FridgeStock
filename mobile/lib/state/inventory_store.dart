@@ -31,6 +31,67 @@ class InventoryStore extends ChangeNotifier {
 
   int _requestId = 0;
 
+  /// 家族のほかの端末の変更を取りに行く読み直し（F-033）が走っているか
+  bool _quietRunning = false;
+
+  /// 家族の変更を読み直す（F-033：アプリに戻ったとき・ほかの画面から戻ったとき・一定時間ごと）。
+  /// [refresh] と違い、読み込み中の表示を出さず、電波が悪くて読めなくてもエラーにしない
+  /// （出ている一覧をそのまま残す）。中身が変わったときだけ画面を描き直す（行が勝手に動かない）。
+  /// ほかの読み込みの最中なら何もしない。
+  Future<void> refreshQuietly() async {
+    if (loading || _quietRunning) return;
+    _quietRunning = true;
+    final requestId = ++_requestId;
+    try {
+      final discardsFuture = api.fetchDiscardSummary().then<DiscardSummary?>((d) => d, onError: (_) => null);
+      final results = await Future.wait([api.fetchItems(), api.fetchSummary()]);
+      final d = await discardsFuture;
+      // その間に自分の操作で読み直した結果を、古い結果で上書きしない
+      if (requestId != _requestId) return;
+      var changed = _apply(results[0] as List<Item>, results[1] as InventorySummary);
+      if (d != null && d.signature != discards?.signature) {
+        discards = d;
+        changed = true;
+      }
+      if (changed) notifyListeners();
+    } on ApiException catch (e) {
+      if (requestId != _requestId) return;
+      if (e.isUnauthorized) {
+        onUnauthorized?.call();
+        error = e.message;
+        notifyListeners();
+      }
+      // それ以外（電波・サーバーの一時的な失敗）は黙って次の機会を待つ
+    } catch (_) {
+      // 通信の失敗は黙って次の機会を待つ
+    } finally {
+      _quietRunning = false;
+    }
+  }
+
+  /// 前に読み込んだ家族の在庫すべて（絞り込み前）と集計の中身。変わったかを比べる（F-033）
+  String? _loadedSignature;
+
+  /// 読み込んだ在庫を、いまの絞り込み・検索で当てはめる。前に読んだ中身から変わっていれば true
+  bool _apply(List<Item> all, InventorySummary s) {
+    final q = query;
+    final loc = locationFilter;
+    final signature = [
+      for (final i in all) i.signature,
+      '${s.total}/${s.expired}/${s.expiringSoon}',
+    ].join('\n');
+    final changed = signature != _loadedSignature || error != null;
+    _loadedSignature = signature;
+    items = all
+        .where((i) => loc == null || i.location == loc)
+        .where((i) => FoodGuide.matchesQuery(i.name, q))
+        .toList();
+    stockCheck = q.trim().isEmpty ? null : checkStock(q, all);
+    summary = s;
+    error = null;
+    return changed;
+  }
+
   Future<void> refresh() async {
     final requestId = ++_requestId;
     loading = true;
@@ -48,15 +109,7 @@ class InventoryStore extends ChangeNotifier {
       ]);
       // 古いリクエストの結果で上書きしない
       if (requestId != _requestId) return;
-      final q = query;
-      final all = results[0] as List<Item>;
-      final loc = locationFilter;
-      items = all
-          .where((i) => loc == null || i.location == loc)
-          .where((i) => FoodGuide.matchesQuery(i.name, q))
-          .toList();
-      stockCheck = q.trim().isEmpty ? null : checkStock(q, all);
-      summary = results[1] as InventorySummary;
+      _apply(results[0] as List<Item>, results[1] as InventorySummary);
       final d = await discardsFuture;
       if (requestId != _requestId) return;
       discards = d;
@@ -81,6 +134,7 @@ class InventoryStore extends ChangeNotifier {
     stockCheck = null;
     error = null;
     loading = false;
+    _loadedSignature = null;
     locationFilter = null;
     query = '';
   }
