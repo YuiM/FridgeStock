@@ -50,24 +50,38 @@ enum BulkSource {
 }
 
 /// 文を1品ずつに分ける（名前と、書いてあれば数量・単位）。
-/// 区切りは改行・読点（、，,）・セミコロン・空白。数量だけの語（「10個」「×2」）は前の名前に付ける。
+/// 区切りは改行・読点（、，,）・セミコロン・空白。数量だけの語（「10個」「×2」「3」）は前の名前に付け、
+/// 単位だけの語（「ツナ 缶」の「缶」）は前の名前につなげる。
+/// 名前に続けて書いた数量は、単位か「×」があるときだけ読む（「卵10個」「納豆×3」。
+/// 「ヤクルト1000」のように数字で終わる名前はそのまま）。
 List<({String name, double? quantity, String? unit})> parseBulkNames(String text) {
   final out = <({String name, double? quantity, String? unit})>[];
   for (final piece in text.split(RegExp(r'[\n\r、，,;；]+'))) {
     final tokens = piece.split(RegExp(r'[\s\u3000]+')).where((t) => t.isNotEmpty);
+    var first = true; // 区切り（改行・読点）のあとの最初の語には、前の名前をつながない
     for (final raw in tokens) {
       final token = _halfWidthDigits(raw);
-      final qty = _quantityOnly.firstMatch(token);
-      if (qty != null) {
-        if (out.isNotEmpty && out.last.quantity == null) {
+      final canAttach = !first && out.isNotEmpty && out.last.quantity == null;
+      first = false;
+      if (_quantityOnly.firstMatch(token) case final qty?) {
+        if (canAttach) {
           final last = out.removeLast();
           out.add((name: last.name, quantity: double.parse(qty.group(1)!), unit: _unitOrNull(qty.group(2))));
         }
         continue; // 前に名前がない数量だけの語は捨てる
       }
-      final m = _nameWithQuantity.firstMatch(token);
-      if (m != null) {
-        out.add((name: m.group(1)!, quantity: double.parse(m.group(2)!), unit: _unitOrNull(m.group(3))));
+      if (canAttach && _units.contains(token)) {
+        final last = out.removeLast();
+        out.add((name: '${last.name}$token', quantity: null, unit: null));
+        continue;
+      }
+      if (_nameWithQuantity.firstMatch(token) case final m?) {
+        final hasTimes = m.group(2) != null;
+        out.add((
+          name: m.group(1)!,
+          quantity: double.parse(hasTimes ? m.group(2)! : m.group(4)!),
+          unit: _unitOrNull(hasTimes ? m.group(3) : m.group(5)),
+        ));
       } else {
         out.add((name: token, quantity: null, unit: null));
       }
@@ -76,22 +90,27 @@ List<({String name, double? quantity, String? unit})> parseBulkNames(String text
   return out;
 }
 
-/// 文から追加する品を決める。同じ物（表記ゆれも同じとみなす）が2回出たら1品にまとめ、
-/// 単位が同じなら数量を足す。[bulkAddLimit] を超えた分は入れない。
-List<BulkEntry> planBulkAdd(String text, QuickAddStore? quickAdd, DateTime today) {
+/// 文から追加する品を決める。同じ物（表記ゆれも同じとみなす）が同じ単位で2回出たら1品にまとめ、
+/// 2回目に数量が書いてあれば足す。単位が違えば別の品にする（「牛乳、牛乳 1L」）。
+/// [bulkAddLimit] を超えた分は入れない。
+List<BulkEntry> planBulkAdd(String text, QuickAddStore? quickAdd, DateTime today) =>
+    _plan(text, quickAdd, today, bulkAddLimit);
+
+List<BulkEntry> _plan(String text, QuickAddStore? quickAdd, DateTime today, int? limit) {
   final t = DateTime(today.year, today.month, today.day);
   final entries = <BulkEntry>[];
   final indexByKey = <String, int>{};
   for (final p in parseBulkNames(text)) {
     final name = p.name.trim();
-    final key = _sameFoodKey(name);
-    if (key.isEmpty) continue;
+    final food = _sameFoodKey(name);
+    if (food.isEmpty) continue;
     final entry = _entryFor(name, p.quantity, p.unit, quickAdd, t);
+    final key = '$food|${entry.input.unit}';
     final at = indexByKey[key];
     if (at != null) {
       // 2回目に数量が書いてあれば足す（「卵、卵 4個」→ 5個）。書いていなければ同じ物の書き直しとみなす
-      final prev = entries[at];
-      if (p.quantity != null && prev.input.unit == entry.input.unit) {
+      if (p.quantity != null) {
+        final prev = entries[at];
         entries[at] = BulkEntry(
           input: _withQuantity(prev.input, prev.input.quantity + entry.input.quantity),
           source: prev.source,
@@ -99,7 +118,7 @@ List<BulkEntry> planBulkAdd(String text, QuickAddStore? quickAdd, DateTime today
       }
       continue;
     }
-    if (entries.length >= bulkAddLimit) break;
+    if (limit != null && entries.length >= limit) break;
     indexByKey[key] = entries.length;
     entries.add(entry);
   }
@@ -107,14 +126,8 @@ List<BulkEntry> planBulkAdd(String text, QuickAddStore? quickAdd, DateTime today
 }
 
 /// 文に入っている品数が上限を超えているか（画面で知らせる）
-bool bulkOverLimit(String text) {
-  final keys = <String>{};
-  for (final p in parseBulkNames(text)) {
-    final k = _sameFoodKey(p.name);
-    if (k.isNotEmpty) keys.add(k);
-  }
-  return keys.length > bulkAddLimit;
-}
+bool bulkOverLimit(String text, QuickAddStore? quickAdd, DateTime today) =>
+    _plan(text, quickAdd, today, null).length > bulkAddLimit;
 
 BulkEntry _entryFor(String name, double? quantity, String? unit, QuickAddStore? quickAdd, DateTime today) {
   final h = quickAdd?.find(name);
@@ -167,6 +180,13 @@ String _sameFoodKey(String name) {
   return k;
 }
 
+/// 入らなかった物を欄に戻すときの1行（数量と単位も残す。もう一度読むと同じ品になる）。
+/// 単位が読める単位でなければ「×数量」にする（単位は前回と同じ・目安から入り直す）
+String bulkLineFor(ItemInput i) {
+  final q = formatQuantity(i.quantity);
+  return _units.contains(i.unit) ? '${i.name} $q${i.unit}' : '${i.name} ×$q';
+}
+
 ItemInput _withQuantity(ItemInput i, double quantity) => ItemInput(
       name: i.name,
       category: i.category,
@@ -177,10 +197,18 @@ ItemInput _withQuantity(ItemInput i, double quantity) => ItemInput(
       note: i.note,
     );
 
+/// 数量のうしろに書ける単位（名前に続けて書いたときも、これだけを単位として読む）
+const _units = [
+  '個', '本', 'パック', 'p', '袋', '枚', '玉', '箱', '束', '丁', '尾', '切れ', '切', '房', '株', '缶',
+  '粒', '合', '匹', '杯', '瓶', '把', 'ケース', 'ネット', 'g', 'kg', 'ml', 'mL', 'l', 'L', 'cc',
+];
+final _unitPattern = (_units.toList()..sort((a, b) => b.length.compareTo(a.length))).map(RegExp.escape).join('|');
+
 // 数量だけの語：「10個」「×2」「2」「300g」
-final _quantityOnly = RegExp(r'^[x×✕*＊]?(\d+(?:\.\d+)?)([^\d\s.]{0,4})$');
-// 名前のうしろに数量：「卵10個」「牛乳×2」「豚肉300g」（名前は数字で終わらない部分）
-final _nameWithQuantity = RegExp(r'^(.*?[^\d\s.x×✕*＊])[x×✕*＊]?(\d+(?:\.\d+)?)([^\d\s.]{0,4})$');
+final _quantityOnly = RegExp('^[x×✕*＊]?(\\d+(?:\\.\\d+)?)($_unitPattern)?\$');
+// 名前のうしろに数量：「卵10個」「豚肉300g」は単位があるとき、「牛乳×2」は「×」があるとき（単位は任意）
+final _nameWithQuantity = RegExp(
+    '^(.*?[^\\d\\s.x×✕*＊])(?:[x×✕*＊](\\d+(?:\\.\\d+)?)($_unitPattern)?|(\\d+(?:\\.\\d+)?)($_unitPattern))\$');
 
 String? _unitOrNull(String? u) => (u == null || u.isEmpty) ? null : u;
 

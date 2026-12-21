@@ -6,6 +6,7 @@ import '../state/bulk_add.dart';
 import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
 import '../state/stock_check.dart' show olderStockNote;
+import '../widgets/snack.dart';
 
 /// まとめて追加した結果。ホームで「取り消す」付きのお知らせに使う
 class BulkAddResult {
@@ -82,7 +83,8 @@ class _BulkAddScreenState extends State<BulkAddScreen> {
     super.dispose();
   }
 
-  static String _key(BulkEntry e) => e.name.trim().toLowerCase();
+  /// チェックの鍵。同じ名前でも単位が違えば別の品（「牛乳」と「牛乳 1L」）
+  static String _key(BulkEntry e) => '${e.name.trim().toLowerCase()}|${e.input.unit}';
 
   Future<void> _save(List<BulkEntry> chosen) async {
     if (chosen.isEmpty || _saving) return;
@@ -96,16 +98,36 @@ class _BulkAddScreenState extends State<BulkAddScreen> {
       }
       if (mounted) Navigator.of(context).pop(BulkAddResult(inputs, outcomes, previous));
     } on BulkAddFailure catch (e) {
-      // 途中まで入った分は在庫に残る。何が入ったかを知らせ、入らなかった物だけを残す
+      // 途中まで入った分は在庫に残る。「よく買う物」にも覚え、取り消せるようにする。
+      // 入らなかった物だけを（数量・単位も）欄に残す
       final done = e.added.length;
+      final doneInputs = inputs.take(done).toList();
+      final previous = <QuickAddTemplate?>[];
+      for (final i in doneInputs) {
+        previous.add(await widget.quickAdd?.record(i));
+      }
       if (!mounted) return;
-      setState(() {
-        final remaining = inputs.skip(done).map((i) => i.name).join('\n');
-        _text.text = remaining;
-      });
-      _showError(done == 0
-          ? e.message
-          : '$done品は追加しました。残りは追加できませんでした（${e.message}）。もう一度押してください');
+      setState(() => _text.text = inputs.skip(done).map(bulkLineFor).join('\n'));
+      if (done == 0) {
+        _showError(e.message);
+      } else {
+        final partial = BulkAddResult(doneInputs, e.added, previous);
+        showAppSnack(
+          context,
+          '$done品は追加しました（${doneInputs.map((i) => i.name).join('・')}）。残りは追加できませんでした（${e.message}）。もう一度押してください',
+          action: SnackBarAction(
+            label: '取り消す',
+            onPressed: () async {
+              try {
+                await partial.undo(widget.store, widget.quickAdd);
+                if (mounted) showAppSnack(context, '追加した$done品を取り消しました');
+              } on ApiException catch (err) {
+                _showError(err.message);
+              }
+            },
+          ),
+        );
+      }
     } on ApiException catch (e) {
       _showError(e.message);
     } finally {
@@ -124,7 +146,7 @@ class _BulkAddScreenState extends State<BulkAddScreen> {
     final scheme = Theme.of(context).colorScheme;
     final entries = planBulkAdd(_text.text, widget.quickAdd, _today);
     final chosen = entries.where((e) => !_skipped.contains(_key(e))).toList();
-    final over = bulkOverLimit(_text.text);
+    final over = bulkOverLimit(_text.text, widget.quickAdd, _today);
     return Scaffold(
       appBar: AppBar(title: const Text('まとめて追加')),
       body: ListView(
@@ -154,7 +176,11 @@ class _BulkAddScreenState extends State<BulkAddScreen> {
               ),
             ),
           const SizedBox(height: 8),
-          for (final e in entries) _row(context, e),
+          for (final (i, e) in entries.indexed)
+            // 同じ名前で単位が違う2品目は、行の鍵に単位を付ける
+            _row(context, e, rowKey: entries.take(i).any((o) => o.name == e.name)
+                ? 'bulk-row-${e.name}-${e.input.unit}'
+                : 'bulk-row-${e.name}'),
           if (entries.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4, left: 4),
@@ -178,7 +204,7 @@ class _BulkAddScreenState extends State<BulkAddScreen> {
     );
   }
 
-  Widget _row(BuildContext context, BulkEntry e) {
+  Widget _row(BuildContext context, BulkEntry e, {required String rowKey}) {
     final scheme = Theme.of(context).colorScheme;
     final key = _key(e);
     final on = !_skipped.contains(key);
@@ -191,7 +217,7 @@ class _BulkAddScreenState extends State<BulkAddScreen> {
     final stock = _stock;
     final older = stock == null ? null : olderStockNote(sameFoodInStock(e.name, stock), _today);
     return CheckboxListTile(
-      key: ValueKey('bulk-row-${e.name}'),
+      key: ValueKey(rowKey),
       contentPadding: const EdgeInsets.symmetric(horizontal: 4),
       controlAffinity: ListTileControlAffinity.leading,
       value: on,
