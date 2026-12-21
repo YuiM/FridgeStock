@@ -9,6 +9,7 @@ import '../widgets/item_tile.dart' show expiryColor;
 import '../widgets/quick_add_bar.dart';
 import '../widgets/remeasure_on_fonts_load.dart';
 import '../widgets/snack.dart';
+import 'bulk_add_screen.dart';
 
 /// 編集画面で「捨てた」を押したときに返す（捨てる処理と取り消しはホームが行う）
 class DiscardRequest {
@@ -347,6 +348,16 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
     }
   }
 
+  /// まとめて追加を開く。追加したらその結果を持って追加画面も閉じる（ホームで取り消せる）
+  Future<void> _openBulkAdd() async {
+    final result = await Navigator.of(context).push<BulkAddResult>(
+      MaterialPageRoute(
+        builder: (_) => BulkAddScreen(store: widget.store, quickAdd: widget.quickAdd),
+      ),
+    );
+    if (result != null && mounted) Navigator.of(context).pop(result);
+  }
+
   void _showError(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
@@ -359,6 +370,14 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
       appBar: AppBar(
         title: Text(_isEdit ? '食材を編集' : '食材を追加'),
         actions: [
+          // 買い物から帰ってきたとき、名前を並べて一度に登録する（F-034）
+          if (!_isEdit)
+            TextButton.icon(
+              key: const ValueKey('open-bulk-add'),
+              onPressed: _saving ? null : _openBulkAdd,
+              icon: const Icon(Icons.playlist_add),
+              label: const Text('まとめて'),
+            ),
           if (_isEdit)
             IconButton(
               tooltip: '削除',

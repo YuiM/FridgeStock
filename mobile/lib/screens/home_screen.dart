@@ -13,6 +13,7 @@ import '../widgets/item_tile.dart';
 import '../widgets/quick_add_bar.dart';
 import '../widgets/remeasure_on_fonts_load.dart';
 import '../widgets/snack.dart';
+import 'bulk_add_screen.dart';
 import 'household_screen.dart';
 import 'item_form_screen.dart';
 import 'shopping_screen.dart';
@@ -125,6 +126,11 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     if (result is DiscardRequest && item != null) {
       await _discard(item, amount: result.amount);
+    } else if (result is BulkAddResult) {
+      _showSnack(
+        result.message,
+        action: SnackBarAction(label: '取り消す', onPressed: () => _undoBulk(result)),
+      );
     } else if (result is String) {
       _showSnack(result);
     }
@@ -200,6 +206,15 @@ class _HomeScreenState extends State<HomeScreen> {
             : '「${item.name}」残り ${result.quantityLabel}',
         action: SnackBarAction(label: '取り消す', onPressed: () => _undoConsume(item, result)),
       );
+    } on ApiException catch (e) {
+      _showSnack(e.message);
+    }
+  }
+
+  Future<void> _undoBulk(BulkAddResult result) async {
+    try {
+      await result.undo(store, widget.quickAdd);
+      _showSnack('まとめて追加した${result.inputs.length}品を取り消しました');
     } on ApiException catch (e) {
       _showSnack(e.message);
     }

@@ -180,6 +180,49 @@ class InventoryStore extends ChangeNotifier {
     );
   }
 
+  /// まとめて追加（F-034）。家族の在庫は最初に1回だけ読み、1品ずつ [addOrMerge] と同じく
+  /// 同じ在庫があれば数量を足す。読み直しは最後に1回。途中で失敗したら、そこまでに入った分を
+  /// [BulkAddFailure] に入れて投げる（取り消せるように）。
+  Future<List<QuickAddOutcome>> addAllOrMerge(List<ItemInput> inputs) async {
+    final candidates = await api.fetchItems();
+    final outcomes = <QuickAddOutcome>[];
+    try {
+      for (final input in inputs) {
+        Item? same;
+        for (final i in candidates) {
+          if (isSameStock(i, input)) {
+            same = i;
+            break;
+          }
+        }
+        final item = same == null
+            ? await api.createItem(input)
+            : await api.setQuantity(same.id, same.quantity + input.quantity);
+        outcomes.add(QuickAddOutcome(item: item, added: input.quantity, previousQuantity: same?.quantity));
+      }
+    } on ApiException catch (e) {
+      await refresh();
+      throw BulkAddFailure(e.message, outcomes);
+    }
+    await refresh();
+    return outcomes;
+  }
+
+  /// [addAllOrMerge] を取り消す（後ろから順に）
+  Future<void> undoAll(List<QuickAddOutcome> outcomes) async {
+    try {
+      for (final o in outcomes.reversed) {
+        if (o.previousQuantity == null) {
+          await api.deleteItem(o.item.id);
+        } else {
+          await api.setQuantity(o.item.id, o.previousQuantity!);
+        }
+      }
+    } finally {
+      await refresh();
+    }
+  }
+
   /// [addOrMerge] を取り消す（新しい行なら消し、足した分なら元の数量に戻す）
   Future<void> undoQuickAdd(QuickAddOutcome outcome) async {
     final previous = outcome.previousQuantity;
@@ -262,6 +305,12 @@ class DiscardOutcome {
 
   /// 捨てた記録の id（取り消しに使う）
   final String discardId;
+}
+
+/// まとめて追加の途中で失敗した（[added] はそれまでに入った分）
+class BulkAddFailure extends ApiException {
+  BulkAddFailure(super.message, this.added);
+  final List<QuickAddOutcome> added;
 }
 
 /// [InventoryStore.addOrMerge] の結果
