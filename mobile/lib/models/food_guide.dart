@@ -273,6 +273,8 @@ const _all = <FoodGuide>[
   FoodGuide._(['ソース'], 'seasoning', '本', _pantry, null),
   FoodGuide._(['めんつゆ', '麺つゆ'], 'seasoning', '本', _fridge, 30),
   FoodGuide._(['ポン酢', 'ぽんず'], 'seasoning', '本', _fridge, 30),
+  // 「カレーのルー」が惣菜の「カレー」（2日）に取られないように（2026-12-22 まとめて追加の通しで）
+  FoodGuide._(['カレールー', 'カレーのルー', 'シチューのルー', 'シチュールー'], 'seasoning', '箱', _pantry, null),
   FoodGuide._(['砂糖', 'さとう'], 'seasoning', '袋', _pantry, null),
   FoodGuide._(['塩', 'しお'], 'seasoning', '袋', _pantry, null),
   FoodGuide._(['こしょう', '胡椒'], 'seasoning', '本', _pantry, null),

@@ -21,6 +21,9 @@ class FakeBackend {
   /// true のあいだ、サーバーが一時的に落ちている（電波が悪い）ことを真似る
   bool down = false;
 
+  /// これだけ在庫を作ったら落ちる（まとめて追加の途中の失敗を真似る）。null なら落ちない
+  int? downAfterCreates;
+
   /// 在庫一覧を読まれた回数（F-033：読み直しの回数を数える）
   int itemsFetches = 0;
 
@@ -73,6 +76,10 @@ class FakeBackend {
           return _json({'total': items.length, 'expired': 0, 'expiring_soon': 0, 'by_location': []});
         }
         if (req.method == 'POST' && path == '/api/items') {
+          if (downAfterCreates != null && downAfterCreates! <= 0) {
+            return _json({'error': 'サーバーにつながりません'}, 503);
+          }
+          if (downAfterCreates != null) downAfterCreates = downAfterCreates! - 1;
           final body = jsonDecode(req.body) as Map<String, dynamic>;
           final item = {...body, 'id': '${++_seq}'};
           items.add(item);
@@ -1034,6 +1041,110 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('「牛乳」を在庫に入れました'), findsOneWidget);
       expect(find.textContaining('家に前の分 1個（1日超過）もあります'), findsOneWidget);
+    });
+  });
+
+  group('まとめて追加（F-034）', () {
+    void tallView(WidgetTester tester) {
+      tester.view.physicalSize = const Size(1080, 3200);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.reset);
+    }
+
+    Future<void> openBulk(WidgetTester tester) async {
+      await tester.tap(find.text('追加'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('open-bulk-add')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('名前を並べると1品ずつの中身が出て、外した物以外を一度に追加し、まとめて取り消せる', (tester) async {
+      tallView(tester);
+      final quickAdd = QuickAddStore(MemoryQuickAddStorage());
+      final (backend, _) = await pumpApp(tester, quickAdd: quickAdd);
+      await openBulk(tester);
+      expect(find.text('追加する物を入れてください'), findsOneWidget);
+
+      await tester.enterText(find.byKey(const ValueKey('bulk-text')), '牛乳、卵 10個\n豆腐 謎の食材');
+      await tester.pumpAndSettle();
+      expect(find.text('4品を追加'), findsOneWidget);
+      expect(find.textContaining('目安：卵・10個・冷蔵・2週間後'), findsOneWidget);
+      expect(find.textContaining('目安なし：その他・1個'), findsOneWidget);
+
+      // 謎の食材は外す
+      await tester.tap(find.byKey(const ValueKey('bulk-row-謎の食材')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('bulk-save')));
+      await tester.pumpAndSettle();
+
+      expect([for (final i in backend.items) i['name']], ['牛乳', '卵', '豆腐']);
+      expect(backend.items[1]['quantity'], 10);
+      expect(backend.items[1]['category'], 'egg');
+      // 追加画面も閉じてホームに戻り、一覧に出る
+      expect(find.text('食材を追加'), findsNothing);
+      expect(find.textContaining('3品を追加しました（牛乳・卵・豆腐）'), findsOneWidget);
+      expect(find.text('豆腐'), findsWidgets);
+      // 次からは「よく買う物」に出る
+      expect(quickAdd.find('卵')?.quantity, 10);
+
+      await tester.tap(find.text('取り消す'));
+      await tester.pumpAndSettle();
+      expect(backend.items, isEmpty);
+      expect(quickAdd.all, isEmpty);
+      expect(find.text('まとめて追加した3品を取り消しました'), findsOneWidget);
+    });
+
+    testWidgets('同じ在庫があれば数量を足し、家にある前の分を知らせる。取り消すと元の数量', (tester) async {
+      tallView(tester);
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final (backend, _) = await pumpApp(tester, setup: (b) {
+        b.items.add({
+          'id': 'egg1',
+          'name': '卵',
+          'category': 'egg',
+          'quantity': 4,
+          'unit': '個',
+          'location': 'fridge',
+          'expiry_date': formatDate(today.add(const Duration(days: 14))),
+          'note': null,
+        });
+      });
+      await openBulk(tester);
+      await tester.enterText(find.byKey(const ValueKey('bulk-text')), 'たまご 6個');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('家に前の分 4個'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('bulk-save')));
+      await tester.pumpAndSettle();
+      // 名前が違う（たまご）ので行は別。同じ名前・単位・場所・期限なら足す
+      expect(backend.items, hasLength(2));
+
+      await openBulk(tester);
+      await tester.enterText(find.byKey(const ValueKey('bulk-text')), '卵 6個');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('bulk-save')));
+      await tester.pumpAndSettle();
+      expect(backend.items.firstWhere((i) => i['id'] == 'egg1')['quantity'], 10);
+      await tester.tap(find.text('取り消す'));
+      await tester.pumpAndSettle();
+      expect(backend.items.firstWhere((i) => i['id'] == 'egg1')['quantity'], 4);
+    });
+
+    testWidgets('途中で失敗したら、入った品数を知らせて残りだけを残す', (tester) async {
+      tallView(tester);
+      final (backend, _) = await pumpApp(tester);
+      await openBulk(tester);
+      await tester.enterText(find.byKey(const ValueKey('bulk-text')), '牛乳\n豆腐');
+      await tester.pumpAndSettle();
+      // 1品目を入れたあとにサーバーが落ちる
+      backend.downAfterCreates = 1;
+      await tester.tap(find.byKey(const ValueKey('bulk-save')));
+      await tester.pumpAndSettle();
+      expect([for (final i in backend.items) i['name']], ['牛乳']);
+      expect(find.textContaining('1品は追加しました'), findsOneWidget);
+      expect(find.text('1品を追加'), findsOneWidget);
+      expect(find.byKey(const ValueKey('bulk-row-豆腐')), findsOneWidget);
+      expect(find.byKey(const ValueKey('bulk-row-牛乳')), findsNothing);
     });
   });
 
