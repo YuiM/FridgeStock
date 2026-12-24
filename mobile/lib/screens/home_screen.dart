@@ -13,6 +13,7 @@ import '../widgets/item_tile.dart';
 import '../widgets/quick_add_bar.dart';
 import '../widgets/remeasure_on_fonts_load.dart';
 import '../widgets/snack.dart';
+import '../widgets/use_soon_card.dart';
 import 'bulk_add_screen.dart';
 import 'household_screen.dart';
 import 'item_form_screen.dart';
@@ -23,6 +24,9 @@ const familySyncInterval = Duration(seconds: 30);
 
 /// 画面に触れてからこの時間は、一定時間ごとの読み直しを待つ（押そうとした行が動かないように。F-035）
 const familySyncTouchPause = Duration(seconds: 5);
+
+/// 使い切った・捨てた行を、最後に画面に触れてからこの時間は同じ場所に残す（F-035）
+const goneRowHold = Duration(seconds: 3);
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.store, required this.session, this.quickAdd});
@@ -52,6 +56,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// 画面に触れてから [familySyncTouchPause] のあいだ動いているタイマー
   Timer? _touchPause;
+
+  /// 使い切った・捨てた直後の行（F-035）。在庫の id → 残しておく行。在庫にまだあるあいだは出さない
+  final _gone = <String, _GoneRow>{};
+  Timer? _goneTimer;
+
+  /// 最後の1つを使っている・捨てている通信中の在庫（二度押しで2回送らないように）
+  final _finishing = <String>{};
 
   @override
   void initState() {
@@ -93,6 +104,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _syncTimer?.cancel();
     _touchPause?.cancel();
+    _goneTimer?.cancel();
     _lifecycle.dispose();
     _debounce?.cancel();
     _searchController.dispose();
@@ -136,11 +148,66 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  /// いま出している行。使い切った直後の行は、消える前と同じ場所（直前にあった行の次）にはさむ
+  List<({Item item, _GoneRow? gone})> _rows() {
+    final rows = <({Item item, _GoneRow? gone})>[for (final i in store.items) (item: i, gone: null)];
+    for (final g in _visibleGone) {
+      // 場所の絞り込み・検索を変えたら、並びが変わるので出さない
+      if (g.filter != store.locationFilter || g.query != store.query) continue;
+      final at = rows.lastIndexWhere((r) => g.above.contains(r.item.id));
+      rows.insert(at + 1, (item: g.item, gone: g));
+    }
+    return rows;
+  }
+
+  Iterable<_GoneRow> get _visibleGone {
+    if (_gone.isEmpty) return const [];
+    final ids = {for (final i in store.all) i.id};
+    return _gone.values.where((g) => !ids.contains(g.item.id));
+  }
+
+  /// 通信の前に呼ぶ：消えたときに残す行を用意する（一覧の読み直しと同時に出すため）
+  _GoneRow _prepareGone(Item item, String message) {
+    final row = _GoneRow(
+      item: item,
+      message: message,
+      above: {for (final r in _rows().takeWhile((r) => r.item.id != item.id)) r.item.id},
+      filter: store.locationFilter,
+      query: store.query,
+    );
+    return _gone[item.id] = row;
+  }
+
+  /// 通信のあとに呼ぶ：本当に消えたなら残し、消えていなければやめる
+  void _settleGone(_GoneRow row, {required bool gone}) {
+    if (!mounted) return;
+    setState(() {
+      if (gone) {
+        _gone[row.item.id] = row;
+      } else if (identical(_gone[row.item.id], row)) {
+        _gone.remove(row.item.id);
+      }
+    });
+    if (gone) _holdGone();
+  }
+
+  void _holdGone() {
+    _goneTimer?.cancel();
+    _goneTimer = Timer(goneRowHold, () {
+      if (mounted) setState(_gone.clear);
+    });
+  }
+
   /// 捨てた（F-004）。使い切ったのとは別に数え、押し間違いは取り消せる
   Future<void> _discard(Item item, {double? amount}) async {
+    final all = amount == null || amount >= item.quantity;
+    if (all && !_finishing.add(item.id)) return;
+    final row = _prepareGone(item, '捨てた物に記録しました');
+    var gone = false;
     try {
       final outcome = await store.discard(item, amount: amount);
       final after = outcome.after;
+      gone = after == null;
       _showSnack(
         after == null
             ? '「${item.name}」を捨てた物に記録しました（${item.quantityLabel}）'
@@ -149,12 +216,21 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     } on ApiException catch (e) {
       _showSnack(e.message);
+    } finally {
+      if (all) _finishing.remove(item.id);
+      _settleGone(row, gone: gone);
     }
+  }
+
+  /// 取り消して在庫に戻ったので、残していた行をやめる
+  void _dropGone(Item item) {
+    if (mounted) setState(() => _gone.remove(item.id));
   }
 
   Future<void> _undoDiscard(Item before, DiscardOutcome outcome) async {
     try {
       await store.undoDiscard(before, outcome);
+      _dropGone(before);
       _showSnack('「${before.name}」を元に戻しました（${before.quantityLabel}）');
     } on ApiException catch (e) {
       _showSnack(e.message);
@@ -197,8 +273,13 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _consume(Item item) async {
     // 1 未満（0.5 本など）はまとめて使い切る
     final amount = item.quantity < 1 ? item.quantity : 1.0;
+    final last = item.quantity <= 1;
+    if (last && !_finishing.add(item.id)) return;
+    final row = _prepareGone(item, '使い切りました');
+    var gone = false;
     try {
       final result = await store.consume(item, amount);
+      gone = result == null;
       // 濡れた手・急いでいるときの押し間違いを戻せるようにする（F-018）
       _showSnack(
         result == null
@@ -208,6 +289,9 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     } on ApiException catch (e) {
       _showSnack(e.message);
+    } finally {
+      if (last) _finishing.remove(item.id);
+      _settleGone(row, gone: gone);
     }
   }
 
@@ -223,6 +307,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _undoConsume(Item before, Item? after) async {
     try {
       await store.undoConsume(before, after);
+      _dropGone(before);
       _showSnack('「${before.name}」を元に戻しました（${before.quantityLabel}）');
     } on ApiException catch (e) {
       _showSnack(e.message);
@@ -240,6 +325,7 @@ class _HomeScreenState extends State<HomeScreen> {
       onPointerDown: (_) {
         _touchPause?.cancel();
         _touchPause = Timer(familySyncTouchPause, () {});
+        if (_goneTimer?.isActive ?? false) _holdGone();
       },
       child: _buildScaffold(context),
     );
@@ -302,6 +388,15 @@ class _HomeScreenState extends State<HomeScreen> {
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverToBoxAdapter(child: _SummaryRow(summary: store.summary)),
+              // 期限が近い物と献立のヒント（F-006）。使い切った直後の行を残しているあいだは
+              // カードも変えない（高さが変わって一覧がずれないように。F-035）
+              if (!_searching && store.query.isEmpty && store.error == null)
+                SliverToBoxAdapter(
+                  child: UseSoonCard(
+                    stock: [...store.all, for (final g in _visibleGone) g.item],
+                    today: DateTime.now(),
+                  ),
+                ),
               if (store.discards?.label case final label?)
                 SliverToBoxAdapter(child: _DiscardRow(label: label)),
               SliverToBoxAdapter(
@@ -357,7 +452,8 @@ class _HomeScreenState extends State<HomeScreen> {
               onRegister: () => _openForm(null, check.query),
             ),
           );
-    if (!store.loading && store.items.isEmpty) {
+    final rows = _rows();
+    if (!store.loading && rows.isEmpty) {
       if (header != null) return [header];
       final filtered = store.locationFilter != null || store.query.isNotEmpty;
       return [
@@ -374,10 +470,13 @@ class _HomeScreenState extends State<HomeScreen> {
     return [
       ?header,
       SliverList.separated(
-        itemCount: store.items.length,
+        itemCount: rows.length,
         separatorBuilder: (_, _) => const Divider(height: 1, indent: 72),
         itemBuilder: (context, i) {
-          final item = store.items[i];
+          final (:item, :gone) = rows[i];
+          if (gone != null) {
+            return GoneTile(key: ValueKey('gone-${item.id}'), item: item, message: gone.message);
+          }
           return ItemTile(
             key: ValueKey(item.id),
             item: item,
@@ -390,6 +489,27 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     ];
   }
+}
+
+/// 使い切った・捨てた直後に、同じ場所に残しておく行（F-035）
+class _GoneRow {
+  const _GoneRow({
+    required this.item,
+    required this.message,
+    required this.above,
+    required this.filter,
+    required this.query,
+  });
+
+  final Item item;
+  final String message;
+
+  /// 消える前に、この行より上にあった在庫の id
+  final Set<String> above;
+
+  /// 消えたときの場所の絞り込みと検索
+  final StorageLocation? filter;
+  final String query;
 }
 
 class _SummaryRow extends StatelessWidget {

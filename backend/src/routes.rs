@@ -201,8 +201,12 @@ async fn create_household(
     Ok((StatusCode::CREATED, Json(household::create(&state.pool, input).await?)))
 }
 
-/// 招待コードで家族に参加する
-/// 接続元 IP。プロキシの X-Forwarded-For は偽装できるので信用しない（直接つながった相手の IP）
+/// 接続元 IP（招待コードの回数制限に使う）。
+///
+/// 直接つながった相手の IP を使う。同じ機械（127.0.0.1 / ::1）のリバースプロキシから来たときだけ、
+/// プロキシが書いた X-Forwarded-For の**最後の値**を使う（F-002：家族用サーバーは `tailscale serve` の
+/// 後ろにあり、そのままだと家族全員が 1 つの IP に見えて、1 人の打ち間違いで全員が参加できなくなる）。
+/// 外から直接来た X-Forwarded-For は偽装できるので見ない。
 pub struct ClientIp(pub std::net::IpAddr);
 
 impl<S: Send + Sync> axum::extract::FromRequestParts<S> for ClientIp {
@@ -217,9 +221,18 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for ClientIp {
             .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
             .map(|c| c.0.ip())
             // 接続情報がない（テストなど）ときは全員まとめて 1 つの IP として数える
-            .unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
+            .unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]))
+            .to_canonical();
+        let ip = if ip.is_loopback() { forwarded_ip(&parts.headers).unwrap_or(ip) } else { ip };
         Ok(ClientIp(ip))
     }
+}
+
+/// X-Forwarded-For の最後の値（すぐ手前のプロキシが足したもの）。読めなければ None
+fn forwarded_ip(headers: &axum::http::HeaderMap) -> Option<std::net::IpAddr> {
+    let last = headers.get_all("x-forwarded-for").iter().next_back()?;
+    let ip: std::net::IpAddr = last.to_str().ok()?.rsplit(',').next()?.trim().parse().ok()?;
+    Some(ip.to_canonical())
 }
 
 /// 招待コードで家族に参加する。間違いが続くと一定時間 429
