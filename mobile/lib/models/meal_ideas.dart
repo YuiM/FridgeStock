@@ -86,15 +86,49 @@ List<MealIdea> mealIdeas(Iterable<Item> stock, DateTime today, {int limit = 5}) 
   return ideas.take(limit).toList();
 }
 
-/// 在庫が、辞書のどの食材か。「鶏肉の煮物」（惣菜）や「コーヒー牛乳」（飲み物）を材料とみなさないよう、
-/// 惣菜・飲み物・調味料として登録された物は、辞書でも同じ分類のときだけ
+/// 在庫が、辞書のどの食材か。材料として使えない加工品・料理は null。
+///
+/// 惣菜・飲み物・調味料として登録された物は、辞書でも同じ分類のときだけ。
+/// 名前は、辞書の語で終わる物だけ（「低脂肪牛乳」は牛乳、「ミルクプリン」「たまごサンド」は別の物）。
+/// 迷う物は出さないほうに倒す（まちがった献立をすすめるより、ヒントが減るほうがよい）
 String? _ingredientOf(Item item) {
-  final guide = FoodGuide.lookup(item.name);
-  if (guide == null) return null;
   const made = {'prepared', 'drink', 'seasoning'};
-  if (made.contains(item.category) && guide.category != item.category) return null;
-  return guide.name;
+  // 「しょうが焼き用豚肉」は豚肉
+  final name = normalizeFoodName(item.name).replaceFirst(RegExp('^.*用(?=.)'), '');
+  final processed = _processed.hasMatch(name);
+  // 「鶏もも肉 300g」「豚バラ薄切り肉」「鮭の切り身」の後ろを1つずつ外して、辞書の語で終わるか見る
+  for (var n = name; n.isNotEmpty;) {
+    final guide = FoodGuide.lookup(n);
+    if (guide != null) {
+      if (made.contains(item.category) && guide.category != item.category) return null;
+      final keys = guide.names.map(normalizeFoodName);
+      if (keys.contains(n)) {
+        // 「焼きそば」「油揚げ」のように、辞書の名前そのものなら加工品の語があってもよい
+        if (n == name || !processed) return guide.name;
+      } else if (!processed && keys.any((k) => !_exactOnly.contains(k) && n.endsWith(k))) {
+        return guide.name;
+      }
+    }
+    final shorter = n.replaceFirst(_cutSuffix, '');
+    if (shorter == n) return null;
+    n = shorter;
+  }
+  return null;
 }
+
+/// 前に別の語が付くと加工品・別の物になりやすい語（「サラダチキン」「メロンパン」「ココナッツミルク」）
+const _exactOnly = {'ちきん', 'ぽーく', 'びーふ', 'さーもん', 'えっぐ', 'みるく', 'ぱん'};
+
+/// 加工品・料理とわかる語（かなはひらがなにそろえた後）
+final _processed = RegExp(
+  'さらだ|ふらい|すもーく|燻製|くんせい|ゆで|茹|温泉|味付|味玉|煮|焼|蒸し|揚げ|漬|干し'
+  '|こーひー|ふるーつ|いちご牛乳|いちごぎゅうにゅう|ばなな牛乳|ごま豆腐|卵豆腐|玉子豆腐|たまご豆腐|杏仁',
+);
+
+/// 量・切り方（名前の後ろ）
+final _cutSuffix = RegExp(
+  r'(?:\(.*|[0-9].*|の?(?:切り身|切身|薄切り|うす切り|切り落とし|細切れ|切れ|ぶろっく|すらいす|かっと)|半分|半玉|肉)$',
+);
 
 /// 献立の材料に書いた名前（テストで辞書にあるか確かめる）
 Iterable<String> get dishIngredients => _dishes.expand((d) => d.needs).expand((n) => n.split('|'));

@@ -61,6 +61,9 @@ class _HomeScreenState extends State<HomeScreen> {
   final _gone = <String, _GoneRow>{};
   Timer? _goneTimer;
 
+  /// 行を残しているあいだ出しておく「この30日で捨てた物」（消える前のもの）
+  String? _heldDiscardLabel;
+
   /// 最後の1つを使っている・捨てている通信中の在庫（二度押しで2回送らないように）
   final _finishing = <String>{};
 
@@ -168,6 +171,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// 通信の前に呼ぶ：消えたときに残す行を用意する（一覧の読み直しと同時に出すため）
   _GoneRow _prepareGone(Item item, String message) {
+    if (_visibleGone.isEmpty) _heldDiscardLabel = store.discards?.label;
     final row = _GoneRow(
       item: item,
       message: message,
@@ -397,7 +401,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     today: DateTime.now(),
                   ),
                 ),
-              if (store.discards?.label case final label?)
+              // 行を残しているあいだは、消える前のまま（初めて捨てたときに行が増えて一覧がずれないように。F-035）
+              if (_visibleGone.isEmpty ? store.discards?.label : _heldDiscardLabel case final label?)
                 SliverToBoxAdapter(child: _DiscardRow(label: label)),
               SliverToBoxAdapter(
                 child: _LocationFilter(

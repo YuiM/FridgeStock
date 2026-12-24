@@ -391,7 +391,8 @@ async fn join_via(
 ) -> (StatusCode, Option<String>, Value) {
     use axum::extract::ConnectInfo;
     let mut req = Request::builder().method(Method::POST).uri("/api/households/join");
-    if let Some(v) = forwarded_for {
+    // 「|」で区切ると、ヘッダーを複数に分けて送る
+    for v in forwarded_for.into_iter().flat_map(|v| v.split('|')) {
         req = req.header("x-forwarded-for", v);
     }
     let req = req
@@ -453,10 +454,17 @@ async fn rate_limit_counts_each_device_behind_local_proxy() {
         join_via(&app, proxy, Some("1.2.3.4, 100.64.0.1"), &code).await.0,
         StatusCode::TOO_MANY_REQUESTS
     );
+    // ヘッダーが複数あれば、最後のヘッダーで数える
+    assert_eq!(
+        join_via(&app, proxy, Some("1.2.3.4|100.64.0.1"), &code).await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(join_via(&app, proxy, Some("100.64.0.1|100.64.0.2"), &code).await.0, StatusCode::OK);
     // 家族のほかの端末は参加できる
     assert_eq!(join_via(&app, proxy, Some("100.64.0.2"), &code).await.0, StatusCode::OK);
     assert_eq!(join_via(&app, proxy, Some("fd7a:115c:a1e0::2"), &code).await.0, StatusCode::OK);
-    // 読めない値は、プロキシの IP として数える
+    // 読めない値（ポート付きなど）は、プロキシの IP として数える
+    assert_eq!(join_via(&app, proxy, Some("100.64.0.1:50000"), &code).await.0, StatusCode::OK);
     assert_eq!(join_via(&app, proxy, Some("unknown"), &code).await.0, StatusCode::OK);
 }
 

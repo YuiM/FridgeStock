@@ -63,6 +63,39 @@ void main() {
     expect(mealIdeas([item('コーヒー牛乳', 1, category: 'drink'), item('いちご', 9)], today), isEmpty);
   });
 
+  test('加工品・料理は材料とみなさない（分類が「その他」でも）', () {
+    for (final n in [
+      'サラダチキン', 'フライドチキン', 'チキンカレー', 'たまごサンド', 'ゆでたまご', 'スモークサーモン',
+      'ミルクプリン', 'ミルクティー', 'コーヒー牛乳', 'メロンパン', '鶏肉の煮物', 'えびフライ', '杏仁豆腐',
+    ]) {
+      expect(mealIdeas([item(n, 1)], today, limit: 100), isEmpty, reason: n);
+    }
+  });
+
+  test('産地・種類・量・切り方が付いていても材料とみなす', () {
+    const cases = {
+      '鶏もも肉': 'から揚げ',
+      '国産鶏もも肉 300g': 'から揚げ',
+      'チキン': 'から揚げ',
+      '卵': 'オムレツ',
+      'たまご': 'オムレツ',
+      '低脂肪牛乳': '青菜のクリーム煮',
+      '牛乳 1L': '青菜のクリーム煮',
+      '食パン': 'ピザトースト',
+      '超熟食パン（6枚切り）': 'ピザトースト',
+      '木綿豆腐': '豆腐ステーキ',
+      '塩鮭': '鮭のムニエル',
+      '鮭の切り身': '鮭のムニエル',
+      '豚こま切れ肉': '豚キムチ',
+      '豚バラ薄切り肉': '豚キムチ',
+      'しょうが焼き用豚肉': '豚キムチ',
+    };
+    for (final MapEntry(key: n, value: dish) in cases.entries) {
+      final names = mealIdeas([item(n, 1)], today, limit: 100).map((i) => i.name);
+      expect(names, contains(dish), reason: n);
+    }
+  });
+
   test('献立の材料は、すべて辞書の表示名と同じ', () {
     final names = {for (final g in FoodGuide.all) g.name};
     expect(dishIngredients.where((n) => !names.contains(n)), isEmpty);

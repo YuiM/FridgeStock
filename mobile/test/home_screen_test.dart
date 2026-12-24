@@ -478,12 +478,18 @@ void main() {
       // 期限切れの物だけ行に「捨てた」が出る
       expect(find.widgetWithText(TextButton, '捨てた'), findsOneWidget);
       expect(find.byKey(const ValueKey('discard-summary')), findsNothing);
+      final eggY = tester.getCenter(find.text('卵')).dy;
 
       await tester.tap(find.widgetWithText(TextButton, '捨てた'));
       await tester.pumpAndSettle();
       expect(backend.items.map((i) => i['name']), ['卵']);
       expect(backend.discards!.single['name'], '牛乳');
       expect(find.text('「牛乳」を捨てた物に記録しました（2個）'), findsOneWidget);
+      // 残した行が消えるまでは集計の行を足さず、下の行をずらさない（F-035）
+      expect(find.byKey(const ValueKey('discard-summary')), findsNothing);
+      expect(tester.getCenter(find.text('卵')).dy, eggY);
+      await tester.pump(goneRowHold);
+      await tester.pump();
       expect(find.text('この30日で捨てた物：1回（牛乳）'), findsOneWidget);
 
       await tester.tap(find.text('取り消す'));
@@ -510,6 +516,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(backend.items, isEmpty);
       expect(backend.discards!.single['name'], '豆腐');
+      await tester.pump(goneRowHold);
+      await tester.pump();
       expect(find.text('この30日で捨てた物：1回（豆腐）'), findsOneWidget);
     });
 
