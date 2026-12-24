@@ -35,7 +35,7 @@ DATABASE_URL=sqlite:///var/lib/fridgestock/fridgestock.db \
   - Web: `VITE_API_BASE_URL=https://api.example.com npm run build`
   - アプリ: `flutter build ... --dart-define=API_BASE_URL=https://api.example.com`
   - Android の release ビルドは平文通信を禁止済み（debug/profile だけ許可）。iOS/macOS の `NSAllowsLocalNetworking` はローカルネットワーク（localhost・`.local`・IP 直指定）だけを許す設定で、インターネット上の http は元々通らない
-- **回数制限の IP**: リバースプロキシの後ろでは接続元がすべてプロキシの IP になるため、招待コードの回数制限が全員まとめての扱いになる（実 IP の取り出しは未対応）
+- **回数制限の IP**: 招待コードの回数制限は接続元 IP で数える。同じ機械（127.0.0.1 / ::1）のリバースプロキシから来たときだけ、`X-Forwarded-For` の最後の値を使う。プロキシは、この値を自分で書く（または最後に足す）設定にする。別の機械のプロキシ越しは、全員まとめての扱いになる
 
 ## テスト
 

@@ -379,10 +379,23 @@ async fn delete_household_removes_items_and_all_devices() {
 
 /// 接続元 IP を指定して招待コードで参加を試す
 async fn join_from(app: &Router, ip: [u8; 4], code: &str) -> (StatusCode, Option<String>, Value) {
+    join_via(app, ip, None, code).await
+}
+
+/// 接続元 IP と、プロキシが付ける X-Forwarded-For を指定して参加を試す
+async fn join_via(
+    app: &Router,
+    ip: [u8; 4],
+    forwarded_for: Option<&str>,
+    code: &str,
+) -> (StatusCode, Option<String>, Value) {
     use axum::extract::ConnectInfo;
-    let req = Request::builder()
-        .method(Method::POST)
-        .uri("/api/households/join")
+    let mut req = Request::builder().method(Method::POST).uri("/api/households/join");
+    // 「|」で区切ると、ヘッダーを複数に分けて送る
+    for v in forwarded_for.into_iter().flat_map(|v| v.split('|')) {
+        req = req.header("x-forwarded-for", v);
+    }
+    let req = req
         .header("content-type", "application/json")
         .extension(ConnectInfo(std::net::SocketAddr::from((ip, 50000))))
         .body(Body::from(json!({ "invite_code": code }).to_string()))
@@ -422,6 +435,52 @@ async fn invite_code_brute_force_is_rate_limited_per_ip() {
     let (status, _, joined) = join_from(&app, [198, 51, 100, 1], &code).await;
     assert_eq!(status, StatusCode::OK);
     assert!(joined["token"].is_string());
+}
+
+/// F-002：同じ機械のプロキシ（tailscale serve）越しでも、端末ごとに数える
+#[tokio::test]
+async fn rate_limit_counts_each_device_behind_local_proxy() {
+    let app = bare_app().await;
+    let (_, created) = send_as(&app, None, Method::POST, "/api/households", Some(json!({ "name": "森家" }))).await;
+    let code = created["household"]["invite_code"].as_str().unwrap().to_string();
+    let proxy = [127, 0, 0, 1];
+
+    for _ in 0..5 {
+        assert_eq!(join_via(&app, proxy, Some("100.64.0.1"), "ZZZZ-ZZZZ").await.0, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(join_via(&app, proxy, Some("100.64.0.1"), &code).await.0, StatusCode::TOO_MANY_REQUESTS);
+    // 前に偽の値を足しても、プロキシが書いた最後の値で数える
+    assert_eq!(
+        join_via(&app, proxy, Some("1.2.3.4, 100.64.0.1"), &code).await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // ヘッダーが複数あれば、最後のヘッダーで数える
+    assert_eq!(
+        join_via(&app, proxy, Some("1.2.3.4|100.64.0.1"), &code).await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(join_via(&app, proxy, Some("100.64.0.1|100.64.0.2"), &code).await.0, StatusCode::OK);
+    // 家族のほかの端末は参加できる
+    assert_eq!(join_via(&app, proxy, Some("100.64.0.2"), &code).await.0, StatusCode::OK);
+    assert_eq!(join_via(&app, proxy, Some("fd7a:115c:a1e0::2"), &code).await.0, StatusCode::OK);
+    // 読めない値（ポート付きなど）は、プロキシの IP として数える
+    assert_eq!(join_via(&app, proxy, Some("100.64.0.1:50000"), &code).await.0, StatusCode::OK);
+    assert_eq!(join_via(&app, proxy, Some("unknown"), &code).await.0, StatusCode::OK);
+}
+
+/// 外から直接つないできた相手の X-Forwarded-For は信用しない（変えながら試しても数える）
+#[tokio::test]
+async fn rate_limit_ignores_forwarded_for_from_remote_peers() {
+    let app = bare_app().await;
+    let attacker = [203, 0, 113, 7];
+    for i in 0..5 {
+        let fake = format!("10.0.0.{i}");
+        assert_eq!(join_via(&app, attacker, Some(&fake), "ZZZZ-ZZZZ").await.0, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(
+        join_via(&app, attacker, Some("10.0.0.99"), "ZZZZ-ZZZZ").await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
 }
 
 #[tokio::test]

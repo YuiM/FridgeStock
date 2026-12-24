@@ -14,7 +14,11 @@ class InventoryStore extends ChangeNotifier {
   /// 家族への参加が取り消されていた（401）ときに呼ばれる
   final VoidCallback? onUnauthorized;
 
+  /// 画面に出す在庫（場所の絞り込み・検索のあと）
   List<Item> items = const [];
+
+  /// 家族の在庫すべて（絞り込み前）
+  List<Item> all = const [];
   InventorySummary? summary;
 
   /// この30日で捨てた物（F-004）。古いサーバー（API がない）や読めなかったときは null
@@ -82,6 +86,7 @@ class InventoryStore extends ChangeNotifier {
     ].join('\n');
     final changed = signature != _loadedSignature || error != null;
     _loadedSignature = signature;
+    this.all = all;
     items = all
         .where((i) => loc == null || i.location == loc)
         .where((i) => FoodGuide.matchesQuery(i.name, q))
@@ -129,6 +134,7 @@ class InventoryStore extends ChangeNotifier {
   void reset() {
     _requestId++;
     items = const [];
+    all = const [];
     summary = null;
     discards = null;
     stockCheck = null;

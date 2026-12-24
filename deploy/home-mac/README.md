@@ -88,5 +88,5 @@ FRIDGESTOCK_URL=https://<mac>.<tailnet>.ts.net ./build-android.sh
 ## 制限
 - tailscale serve で公開している Mac 自身からは、そのアドレス（`https://<mac>...ts.net`）に繋がらない（macOS 版 Tailscale の仕様）。動作確認は別の端末から。この Mac での確認は `curl http://127.0.0.1:8090/health`
 
-- 招待コードの回数制限は接続元 IP で数えるが、`tailscale serve` 経由ではすべて 127.0.0.1 に見えるため家族全員まとめての扱いになる（tailnet の中だけなので実害は小さい）
+- 招待コードの回数制限は接続元 IP で数えるが、`tailscale serve` 経由では `X-Forwarded-For`（Tailscale が書く端末の IP）を使って端末ごとに数える（2026-12-24 の変更。反映前の版は家族全員まとめて）
 - この Mac が使えない間は、アプリは「サーバーに接続できません」になる（データは消えない）

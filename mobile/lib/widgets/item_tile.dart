@@ -85,6 +85,33 @@ class ItemTile extends StatelessWidget {
   }
 }
 
+/// 使い切った・捨てた直後の行（F-035）。すぐ消すと下の行が指の下にずれてきて、
+/// 二度触れたときに次の物を「使った」にしてしまうため、しばらく同じ場所・同じ高さで残す。押しても何も起きない
+class GoneTile extends StatelessWidget {
+  const GoneTile({super.key, required this.item, required this.message});
+
+  final Item item;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.outline;
+    return ListTile(
+      leading: CircleAvatar(
+        backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+        child: Icon(Icons.check, color: color),
+      ),
+      title: Text(
+        item.name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: color, decoration: TextDecoration.lineThrough),
+      ),
+      subtitle: Text(message, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: color)),
+    );
+  }
+}
+
 class _ExpiryBadge extends StatelessWidget {
   const _ExpiryBadge({required this.label, required this.color, required this.status});
 
