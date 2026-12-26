@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fridgestock/api/api_client.dart';
 import 'package:fridgestock/main.dart';
@@ -8,6 +9,7 @@ import 'package:fridgestock/models/item.dart';
 import 'package:fridgestock/state/inventory_store.dart';
 import 'package:fridgestock/state/quick_add_store.dart';
 import 'package:fridgestock/state/session_store.dart';
+import 'package:fridgestock/widgets/item_tile.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
@@ -220,6 +222,9 @@ Future<(FakeBackend, MemoryTokenStorage)> pumpApp(
   return (backend, storage);
 }
 
+/// 一覧の行の「使った」（使い切った直後に残している行の分は数えない）
+Finder findConsume() => find.descendant(of: find.byType(ItemTile), matching: find.text('使った'));
+
 void main() {
   testWidgets('空のときは案内を表示', (tester) async {
     await pumpApp(tester);
@@ -272,11 +277,11 @@ void main() {
     await pumpApp(tester, setup: (b) => b.seed('卵', quantity: 2));
     expect(find.textContaining('2個'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('使った'));
+    await tester.tap(findConsume());
     await tester.pumpAndSettle();
     expect(find.textContaining('1個'), findsWidgets);
 
-    await tester.tap(find.byTooltip('使った'));
+    await tester.tap(findConsume());
     await tester.pumpAndSettle();
     expect(find.text('「卵」を使い切りました'), findsOneWidget);
     // 消えた行はしばらく残る（F-035）
@@ -288,7 +293,7 @@ void main() {
   testWidgets('「使った」は取り消せる（一部・使い切りの両方）', (tester) async {
     final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('卵', quantity: 2));
 
-    await tester.tap(find.byTooltip('使った'));
+    await tester.tap(findConsume());
     await tester.pumpAndSettle();
     expect(backend.items.single['quantity'], 1);
     await tester.tap(find.text('取り消す'));
@@ -297,9 +302,9 @@ void main() {
     expect(find.text('「卵」を元に戻しました（2個）'), findsOneWidget);
 
     // 1 個にしてから使い切る → 取り消すと同じ内容で戻る
-    await tester.tap(find.byTooltip('使った'));
+    await tester.tap(findConsume());
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('使った'));
+    await tester.tap(findConsume());
     await tester.pumpAndSettle();
     expect(backend.items, isEmpty);
     await tester.tap(find.text('取り消す'));
@@ -307,7 +312,7 @@ void main() {
     expect(backend.items.single['name'], '卵');
     expect(backend.items.single['quantity'], 1);
     expect(backend.items.single['unit'], '個');
-    expect(find.widgetWithText(ListTile, '卵'), findsOneWidget);
+    expect(find.widgetWithText(ItemTile, '卵'), findsOneWidget);
   });
 
   group('使い切った行を残す（F-035）', () {
@@ -319,7 +324,7 @@ void main() {
         b.seed('ほうれん草');
         b.seed('牛乳');
       });
-      final spot = tester.getCenter(find.byTooltip('使った').at(1));
+      final spot = tester.getCenter(findConsume().at(1));
       final milkY = tester.getCenter(find.text('牛乳')).dy;
       await tester.tapAt(spot);
       await tester.pumpAndSettle();
@@ -347,15 +352,18 @@ void main() {
         b.seed('ほうれん草');
         b.seed('牛乳');
       });
-      final first = tester.getCenter(find.byTooltip('使った').at(0));
-      final second = tester.getCenter(find.byTooltip('使った').at(1));
+      final first = tester.getCenter(findConsume().at(0));
+      final second = tester.getCenter(findConsume().at(1));
       final milkY = tester.getCenter(find.text('牛乳')).dy;
       await tester.tapAt(second);
       await tester.pumpAndSettle();
       await tester.tapAt(first);
       await tester.pumpAndSettle();
       expect(backend.items.map((i) => i['name']), ['牛乳']);
-      expect(tester.getCenter(find.text('豆腐')).dy, lessThan(tester.getCenter(find.text('ほうれん草')).dy));
+      expect(
+        tester.getCenter(find.byKey(const ValueKey('gone-1'))).dy,
+        lessThan(tester.getCenter(find.byKey(const ValueKey('gone-2'))).dy),
+      );
       expect(tester.getCenter(find.text('牛乳')).dy, milkY);
 
       await tester.tap(find.text('取り消す'));
@@ -366,7 +374,7 @@ void main() {
 
     testWidgets('最後の1つを素早く2回押しても1回だけ送り、エラーを出さない', (tester) async {
       final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('豆腐'));
-      final spot = tester.getCenter(find.byTooltip('使った'));
+      final spot = tester.getCenter(findConsume());
       await tester.tapAt(spot);
       await tester.tapAt(spot);
       await tester.pumpAndSettle();
@@ -377,12 +385,12 @@ void main() {
     testWidgets('通信に失敗したら、行はそのまま残る', (tester) async {
       final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('豆腐'));
       backend.down = true;
-      await tester.tap(find.byTooltip('使った'));
+      await tester.tap(findConsume());
       await tester.pumpAndSettle();
       expect(find.text('使い切りました'), findsNothing);
-      expect(find.byTooltip('使った'), findsOneWidget);
+      expect(findConsume(), findsOneWidget);
       backend.down = false;
-      await tester.tap(find.byTooltip('使った'));
+      await tester.tap(findConsume());
       await tester.pumpAndSettle();
       expect(backend.items, isEmpty);
     });
@@ -392,7 +400,7 @@ void main() {
         b.seed('豆腐');
         b.seed('アイス', location: StorageLocation.freezer.name);
       });
-      await tester.tap(find.byTooltip('使った').first);
+      await tester.tap(findConsume().first);
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ChoiceChip, '冷凍'));
       await tester.pumpAndSettle();
@@ -402,10 +410,10 @@ void main() {
 
     testWidgets('期限が近い最後の物を使い切っても、カードがすぐ消えて一覧がずれることはない', (tester) async {
       final (backend, _) = await pumpApp(tester, setup: (b) {
-        b.seed('豆腐', expiry: inDays(1));
+        b.seed('ほうれん草', expiry: inDays(1));
         b.seed('牛乳', expiry: inDays(10));
       });
-      final spot = tester.getCenter(find.byTooltip('使った').first);
+      final spot = tester.getCenter(findConsume().first);
       await tester.tapAt(spot);
       await tester.pumpAndSettle();
       await tester.tapAt(spot);
@@ -418,6 +426,92 @@ void main() {
     });
   });
 
+  group('期限の棚（F-045）', () {
+    String inDays(int d) => formatDate(DateTime.now().add(Duration(days: d)));
+
+    testWidgets('期限の近い棚から並び、期限は札で言う', (tester) async {
+      tester.view.physicalSize = const Size(375, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpApp(tester, setup: (b) {
+        b.seed('ヨーグルト', expiry: inDays(-2));
+        b.seed('豚こま切れ', expiry: inDays(0));
+        b.seed('ミニトマト', expiry: inDays(3));
+        b.seed('卵', expiry: inDays(4));
+        b.seed('塩');
+      });
+      var last = 0.0;
+      for (final text in [
+        '期限切れ', 'ヨーグルト', '今日まで', '豚こま切れ', '3日以内', 'ミニトマト', '卵', '期限なし', '塩', //
+      ]) {
+        final y = tester.getCenter(find.text(text)).dy;
+        expect(y, greaterThan(last), reason: text);
+        last = y;
+      }
+      expect(find.text('あと4日　1個　冷蔵'), findsOneWidget);
+    });
+
+    testWidgets('物がない棚の札は出さない', (tester) async {
+      await pumpApp(tester, setup: (b) => b.seed('卵', expiry: inDays(9)));
+      expect(find.text('まだ大丈夫'), findsOneWidget);
+      for (final tag in ['期限切れ', '今日まで', '3日以内', '期限なし']) {
+        expect(find.text(tag), findsNothing);
+      }
+    });
+
+    testWidgets('文字が2倍でも、名前・数量・場所を切らず、「使った」が押せる（F-039）', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.view.physicalSize = const Size(375, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const name = '国産ミニトマト（房どり）大きいパック';
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed(name, expiry: inDays(3)));
+      expect(tester.takeException(), isNull);
+      for (final text in [name, 'あと3日　1個　冷蔵']) {
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(of: find.text(text), matching: find.byType(RichText)),
+        );
+        expect(paragraph.didExceedMaxLines, isFalse);
+        expect(paragraph.maxLines, isNull);
+      }
+      // ボタンは名前の下
+      expect(tester.getTopLeft(findConsume()).dy, greaterThan(tester.getBottomLeft(find.text(name)).dy));
+
+      // 使い切った行も同じ高さで残る（F-035）
+      final height = tester.getSize(find.byType(ItemTile)).height;
+      await tester.tap(findConsume());
+      await tester.pumpAndSettle();
+      expect(backend.items, isEmpty);
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(find.byType(GoneTile)).height, height);
+      // 残した行でも、名前と案内を切らない
+      for (final text in [name, '使い切りました']) {
+        final shown = find.descendant(of: find.byType(GoneTile), matching: find.text(text)).last;
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(of: shown, matching: find.byType(RichText)),
+        );
+        expect(paragraph.didExceedMaxLines, isFalse, reason: text);
+      }
+    });
+
+    testWidgets('長い名前でも、使い切った行は同じ高さで残る', (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpApp(tester, setup: (b) {
+        b.seed('北海道産のとても長い名前の牛乳（低温殺菌・成分無調整）', expiry: inDays(-1));
+        b.seed('卵', expiry: inDays(-1));
+      });
+      expect(tester.takeException(), isNull);
+      final eggY = tester.getCenter(find.text('卵')).dy;
+      await tester.tap(find.text('捨てた').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(GoneTile), findsOneWidget);
+      expect(tester.getCenter(find.text('卵')).dy, eggY);
+    });
+  });
+
   group('早めに使う・献立のヒント（F-006）', () {
     String inDays(int d) => formatDate(DateTime.now().add(Duration(days: d)));
 
@@ -427,7 +521,8 @@ void main() {
         b.seed('ほうれん草', expiry: inDays(2), location: StorageLocation.vegetable.name);
         b.seed('卵', expiry: inDays(9));
       });
-      expect(find.text('早めに使う：牛乳（今日まで）・ほうれん草（あと2日）'), findsOneWidget);
+      // 期限は棚の札で分かるので、献立のヒントだけを1回出す
+      expect(find.textContaining('早めに使う：'), findsNothing);
       expect(find.text('献立のヒント：青菜のクリーム煮'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('use-soon')));
@@ -441,22 +536,42 @@ void main() {
       expect(sheet, findsNothing);
     });
 
-    testWidgets('3品目からは「ほか」。場所で絞り込んでも家族の在庫すべてから出す', (tester) async {
+    testWidgets('場所で絞り込んだら、ほかの場所の期限が近い物も上に出す。3品目からは「ほか」', (tester) async {
       await pumpApp(tester, setup: (b) {
         for (final n in ['豆腐', '納豆', 'もやし', 'レタス', 'きゅうり']) {
           b.seed(n, expiry: inDays(1));
         }
       });
-      expect(find.textContaining('（明日まで） ほか3品'), findsOneWidget);
+      expect(find.textContaining('（明日まで） ほか3品'), findsNothing);
+      final chip = find.widgetWithText(ChoiceChip, 'すべて');
+      final chipY = tester.getCenter(chip).dy;
       await tester.tap(find.widgetWithText(ChoiceChip, '冷凍'));
       await tester.pumpAndSettle();
       expect(find.textContaining('（明日まで） ほか3品'), findsOneWidget);
+      // カードが出ても、続けて押すチップはずれない
+      expect(tester.getCenter(chip).dy, chipY);
+    });
+
+    testWidgets('絞り込み中に使い切っても、残した行があるあいだはカードの文が変わらない（F-035）', (tester) async {
+      await pumpApp(tester, setup: (b) {
+        for (final n in ['いか', 'えび', 'かに']) {
+          b.seed(n, expiry: inDays(1));
+        }
+      });
+      await tester.tap(find.widgetWithText(ChoiceChip, '冷蔵'));
+      await tester.pumpAndSettle();
+      const before = '早めに使う：いか（明日まで）・えび（明日まで） ほか1品';
+      expect(find.text(before), findsOneWidget);
+      await tester.tap(find.text('使った').first);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('gone-1')), findsOneWidget);
+      expect(find.text(before), findsOneWidget);
     });
 
     testWidgets('期限が近い物がない・検索中は出さない', (tester) async {
-      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('卵', expiry: inDays(9)));
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('牛乳', expiry: inDays(9)));
       expect(find.byKey(const ValueKey('use-soon')), findsNothing);
-      backend.seed('牛乳', expiry: inDays(1));
+      backend.seed('ほうれん草', expiry: inDays(1));
       await tester.pump(familySyncInterval);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('use-soon')), findsOneWidget);
@@ -476,17 +591,16 @@ void main() {
         b.seed('卵', expiry: daysFromToday(5));
       });
       // 期限切れの物だけ行に「捨てた」が出る
-      expect(find.widgetWithText(TextButton, '捨てた'), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, '捨てた'), findsOneWidget);
       expect(find.byKey(const ValueKey('discard-summary')), findsNothing);
       final eggY = tester.getCenter(find.text('卵')).dy;
 
-      await tester.tap(find.widgetWithText(TextButton, '捨てた'));
+      await tester.tap(find.widgetWithText(OutlinedButton, '捨てた'));
       await tester.pumpAndSettle();
       expect(backend.items.map((i) => i['name']), ['卵']);
       expect(backend.discards!.single['name'], '牛乳');
       expect(find.text('「牛乳」を捨てた物に記録しました（2個）'), findsOneWidget);
-      // 残した行が消えるまでは集計の行を足さず、下の行をずらさない（F-035）
-      expect(find.byKey(const ValueKey('discard-summary')), findsNothing);
+      // 集計の行は一覧の下に出るので、下の行はずれない（F-035）
       expect(tester.getCenter(find.text('卵')).dy, eggY);
       await tester.pump(goneRowHold);
       await tester.pump();
@@ -506,7 +620,7 @@ void main() {
       tester.view.devicePixelRatio = 2.0;
       addTearDown(tester.view.reset);
       final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('豆腐', expiry: daysFromToday(1)));
-      expect(find.widgetWithText(TextButton, '捨てた'), findsNothing);
+      expect(find.widgetWithText(OutlinedButton, '捨てた'), findsNothing);
 
       await tester.tap(find.text('豆腐'));
       await tester.pumpAndSettle();
@@ -586,7 +700,7 @@ void main() {
 
   testWidgets('「取り消す」付きのお知らせは、しばらくすると消える（F-022）', (tester) async {
     await pumpApp(tester, setup: (b) => b.seed('卵', quantity: 2));
-    await tester.tap(find.byTooltip('使った'));
+    await tester.tap(findConsume());
     await tester.pumpAndSettle();
     expect(find.text('取り消す'), findsOneWidget);
     await tester.pump(const Duration(seconds: 7));
@@ -1008,7 +1122,7 @@ void main() {
       expect(backend.items.single['name'], '牛乳');
       expect(find.textContaining('「牛乳」を追加しました（1本'), findsOneWidget);
       // 一覧にも出る
-      expect(find.widgetWithText(ListTile, '牛乳'), findsOneWidget);
+      expect(find.widgetWithText(ItemTile, '牛乳'), findsOneWidget);
 
       await tester.tap(find.text('取り消す'));
       await tester.pumpAndSettle();
@@ -1104,7 +1218,7 @@ void main() {
 
       await tester.tap(find.text('すべての場所で見る'));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(ListTile, '卵'), findsNWidgets(2));
+      expect(find.widgetWithText(ItemTile, '卵'), findsNWidgets(2));
       expect(find.textContaining('見えていません'), findsNothing);
     });
 

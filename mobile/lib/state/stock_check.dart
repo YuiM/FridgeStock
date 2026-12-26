@@ -51,10 +51,12 @@ StockCheck checkStock(String query, Iterable<Item> all) {
 /// 期限の近い順（期限なしは後ろ）
 int compareByExpiry(Item a, Item b) {
   final ea = a.expiryDate, eb = b.expiryDate;
-  if (ea == null && eb == null) return 0;
+  if (ea == null && eb == null) return a.name.compareTo(b.name);
   if (ea == null) return 1;
   if (eb == null) return -1;
-  return ea.compareTo(eb);
+  // 同じ期限なら名前順（サーバーの一覧と同じ）。渡す順番で「早めに使う」の文が変わらないように（F-035）
+  final byDate = ea.compareTo(eb);
+  return byDate != 0 ? byDate : a.name.compareTo(b.name);
 }
 
 /// 家にないとき、家族の「よく買う物」の履歴から前回の内容を探す（店でそのまま「買った」を押せるように）。

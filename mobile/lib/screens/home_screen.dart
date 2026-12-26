@@ -9,6 +9,8 @@ import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
 import '../state/session_store.dart';
 import '../state/stock_check.dart';
+import '../theme.dart';
+import '../widgets/expiry_shelf.dart';
 import '../widgets/item_tile.dart';
 import '../widgets/quick_add_bar.dart';
 import '../widgets/remeasure_on_fonts_load.dart';
@@ -60,9 +62,6 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 使い切った・捨てた直後の行（F-035）。在庫の id → 残しておく行。在庫にまだあるあいだは出さない
   final _gone = <String, _GoneRow>{};
   Timer? _goneTimer;
-
-  /// 行を残しているあいだ出しておく「この30日で捨てた物」（消える前のもの）
-  String? _heldDiscardLabel;
 
   /// 最後の1つを使っている・捨てている通信中の在庫（二度押しで2回送らないように）
   final _finishing = <String>{};
@@ -171,7 +170,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// 通信の前に呼ぶ：消えたときに残す行を用意する（一覧の読み直しと同時に出すため）
   _GoneRow _prepareGone(Item item, String message) {
-    if (_visibleGone.isEmpty) _heldDiscardLabel = store.discards?.label;
     final row = _GoneRow(
       item: item,
       message: message,
@@ -385,31 +383,33 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       body: ListenableBuilder(
         listenable: store,
-        builder: (context, _) => RefreshIndicator(
+        builder: (context, _) {
+          final discards = switch (store.discards?.label) {
+            final label? => SliverToBoxAdapter(child: _DiscardRow(label: label)),
+            null => null,
+          };
+          return RefreshIndicator(
           // 引っぱって更新：在庫と一緒に、家族の「よく買う物」も読み直す
           onRefresh: () => Future.wait([store.refresh(), widget.quickAdd?.refresh() ?? Future.value()]),
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
-              SliverToBoxAdapter(child: _SummaryRow(summary: store.summary)),
-              // 期限が近い物と献立のヒント（F-006）。使い切った直後の行を残しているあいだは
-              // カードも変えない（高さが変わって一覧がずれないように。F-035）
-              if (!_searching && store.query.isEmpty && store.error == null)
-                SliverToBoxAdapter(
-                  child: UseSoonCard(
-                    stock: [...store.all, for (final g in _visibleGone) g.item],
-                    today: DateTime.now(),
-                  ),
-                ),
-              // 行を残しているあいだは、消える前のまま（初めて捨てたときに行が増えて一覧がずれないように。F-035）
-              if (_visibleGone.isEmpty ? store.discards?.label : _heldDiscardLabel case final label?)
-                SliverToBoxAdapter(child: _DiscardRow(label: label)),
               SliverToBoxAdapter(
                 child: _LocationFilter(
                   selected: store.locationFilter,
                   onSelected: store.setLocationFilter,
                 ),
               ),
+              // 絞り込みのチップより下に出す（上に出すとチップがずれ、続けて押すとカードに当たる）。
+              // 場所で絞り込んでいるあいだは、ほかの場所の期限が近い物も知らせる（F-006）。使い切った直後の行を残しているあいだは
+              // カードも変えない（高さが変わって一覧がずれないように。F-035）
+              if (!_searching && store.query.isEmpty && store.error == null && store.locationFilter != null)
+                SliverToBoxAdapter(
+                  child: UseSoonCard(
+                    stock: [...store.all, for (final g in _visibleGone) g.item],
+                    today: DateTime.now(),
+                  ),
+                ),
               // よく買う物はホームからも1タップで追加できる（検索中は出さない）
               if (widget.quickAdd != null && !_searching && store.query.isEmpty)
                 SliverToBoxAdapter(
@@ -417,11 +417,15 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               if (store.loading && store.items.isEmpty)
                 const SliverToBoxAdapter(child: LinearProgressIndicator()),
+              // 捨てた物は一覧の下に置く（初めて捨てたときに出ても、行がずれない。F-035）。食材がなければ上に出す
+              if (_rows().isEmpty) ?discards,
               ..._buildBody(context),
+              if (_rows().isNotEmpty) ?discards,
               const SliverToBoxAdapter(child: SizedBox(height: 88)),
             ],
           ),
-        ),
+        );
+        },
       ),
     );
   }
@@ -472,15 +476,37 @@ class _HomeScreenState extends State<HomeScreen> {
       ];
     }
     final today = DateTime.now();
+    // 献立のヒントは、早めに使う棚のうち下の段に1回だけ出す（検索中・絞り込み中は出さない）
+    final hintShelf = _searching || store.query.isNotEmpty || store.locationFilter != null
+        ? null
+        : rows.map((r) => ExpiryShelf.of(r.item, today)).where((s) => s.useSoon).lastOrNull;
     return [
       ?header,
+      for (final shelf in ExpiryShelf.values)
+        ..._buildShelf(shelf, [for (final r in rows) if (ExpiryShelf.of(r.item, today) == shelf) r], today, hintShelf),
+    ];
+  }
+
+  /// 棚1段：札・食材の行・（早めに使う棚なら）献立のヒント・棚板
+  List<Widget> _buildShelf(
+    ExpiryShelf shelf,
+    List<({Item item, _GoneRow? gone})> rows,
+    DateTime today,
+    ExpiryShelf? hintShelf,
+  ) {
+    if (rows.isEmpty) return const [];
+    return [
+      SliverToBoxAdapter(child: ShelfTag(key: ValueKey('shelf-${shelf.name}'), shelf: shelf)),
       SliverList.separated(
         itemCount: rows.length,
-        separatorBuilder: (_, _) => const Divider(height: 1, indent: 72),
+        separatorBuilder: (context, _) => ColoredBox(
+          color: Theme.of(context).colorScheme.surface,
+          child: Divider(height: 1, indent: 16, endIndent: 16, color: ShelfColors.of(context).edge),
+        ),
         itemBuilder: (context, i) {
           final (:item, :gone) = rows[i];
           if (gone != null) {
-            return GoneTile(key: ValueKey('gone-${item.id}'), item: item, message: gone.message);
+            return GoneTile(key: ValueKey('gone-${item.id}'), item: item, today: today, message: gone.message);
           }
           return ItemTile(
             key: ValueKey(item.id),
@@ -492,6 +518,12 @@ class _HomeScreenState extends State<HomeScreen> {
           );
         },
       ),
+      if (shelf == hintShelf)
+        SliverToBoxAdapter(
+          // 使い切った直後の行を残しているあいだは、ヒントも変えない（高さが変わって一覧がずれないように。F-035）
+          child: MealHintRow(stock: [...store.all, for (final g in _visibleGone) g.item], today: today),
+        ),
+      const SliverToBoxAdapter(child: ShelfEdge()),
     ];
   }
 }
@@ -517,30 +549,6 @@ class _GoneRow {
   final String query;
 }
 
-class _SummaryRow extends StatelessWidget {
-  const _SummaryRow({required this.summary});
-
-  final InventorySummary? summary;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final s = summary;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-      child: Row(
-        children: [
-          _SummaryCard(label: '在庫', value: s?.total, color: scheme.primary),
-          const SizedBox(width: 8),
-          _SummaryCard(label: '3日以内', value: s?.expiringSoon, color: Colors.orange.shade800),
-          const SizedBox(width: 8),
-          _SummaryCard(label: '期限切れ', value: s?.expired, color: scheme.error),
-        ],
-      ),
-    );
-  }
-}
-
 /// この30日で捨てた物（F-004）。家族みんなが「何をよく捨てるか」に気づけるように
 class _DiscardRow extends StatelessWidget {
   const _DiscardRow({required this.label});
@@ -560,38 +568,6 @@ class _DiscardRow extends StatelessWidget {
           const SizedBox(width: 6),
           Expanded(child: Text(label, style: Theme.of(context).textTheme.bodyMedium)),
         ],
-      ),
-    );
-  }
-}
-
-class _SummaryCard extends StatelessWidget {
-  const _SummaryCard({required this.label, required this.value, required this.color});
-
-  final String label;
-  final int? value;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: Card(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Column(
-            children: [
-              Text(
-                value?.toString() ?? '–',
-                style: Theme.of(context)
-                    .textTheme
-                    .headlineSmall
-                    ?.copyWith(color: color, fontWeight: FontWeight.bold),
-              ),
-              Text(label, style: Theme.of(context).textTheme.labelMedium),
-            ],
-          ),
-        ),
       ),
     );
   }

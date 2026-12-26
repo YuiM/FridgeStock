@@ -196,7 +196,7 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
       title: Text(
         e.name,
         style: bought
-            ? TextStyle(decoration: TextDecoration.lineThrough, color: scheme.outline)
+            ? TextStyle(decoration: TextDecoration.lineThrough, color: scheme.onSurfaceVariant)
             : null,
       ),
       subtitle: bought
