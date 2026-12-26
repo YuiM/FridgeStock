@@ -698,7 +698,7 @@ class _InStockNotice extends StatelessWidget {
     final status = i.status(today);
     final color = status == ExpiryStatus.ok || status == ExpiryStatus.none
         ? scheme.onSurfaceVariant
-        : expiryColor(status, scheme);
+        : expiryColor(status, context);
     return Padding(
       key: ValueKey('in-stock-${i.id}'),
       padding: const EdgeInsets.only(top: 4),

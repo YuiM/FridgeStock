@@ -24,6 +24,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fridgestock/api/api_client.dart';
 import 'package:fridgestock/main.dart' as app;
+import 'package:fridgestock/widgets/item_tile.dart';
 
 const phase = String.fromEnvironment('PHASE');
 const existingCode = String.fromEnvironment('EXISTING_CODE', defaultValue: '49BA-1588');
@@ -80,7 +81,7 @@ Future<void> addItem(WidgetTester t, String name, {String? location}) async {
         .first);
   }
   await t.tap(find.byKey(const ValueKey('save-button')));
-  await pumpUntil(t, find.widgetWithText(ListTile, name));
+  await pumpUntil(t, find.widgetWithText(ItemTile, name));
   await settle(t);
   await settle(t);
 }
@@ -150,26 +151,26 @@ void main() {
       await t.enterText(find.widgetWithText(TextFormField, '数量'), '3');
       await shot(t, '04_edit_form');
       await t.tap(find.byKey(const ValueKey('save-button')));
-      await pumpUntil(t, find.textContaining('冷蔵 · 3'));
+      await pumpUntil(t, find.textContaining(RegExp(r'3\S*　冷蔵')));
       await settle(t);
       await settle(t);
       check('編集（数量 3）');
 
-      await t.tap(find.descendant(of: find.widgetWithText(ListTile, '牛乳'), matching: find.byTooltip('使った')));
-      await pumpUntil(t, find.textContaining('冷蔵 · 2'));
+      await t.tap(find.descendant(of: find.widgetWithText(ItemTile, '牛乳'), matching: find.text('使った')));
+      await pumpUntil(t, find.textContaining(RegExp(r'2\S*　冷蔵')));
       await shot(t, '05_consumed');
       check('使った（3 → 2）');
 
       await t.tap(find.widgetWithText(ChoiceChip, '冷凍'));
-      await pumpUntil(t, find.widgetWithText(ListTile, '冷凍餃子'));
-      for (var i = 0; i < 20 && find.widgetWithText(ListTile, '牛乳').evaluate().isNotEmpty; i++) {
+      await pumpUntil(t, find.widgetWithText(ItemTile, '冷凍餃子'));
+      for (var i = 0; i < 20 && find.widgetWithText(ItemTile, '牛乳').evaluate().isNotEmpty; i++) {
         await t.pump(const Duration(milliseconds: 200));
       }
-      expect(find.widgetWithText(ListTile, '牛乳'), findsNothing);
+      expect(find.widgetWithText(ItemTile, '牛乳'), findsNothing);
       await shot(t, '06_filter_freezer');
       check('絞り込み（冷凍）');
       await t.tap(find.widgetWithText(ChoiceChip, 'すべて'));
-      await pumpUntil(t, find.widgetWithText(ListTile, '牛乳'));
+      await pumpUntil(t, find.widgetWithText(ItemTile, '牛乳'));
 
       await t.tap(isHome);
       await pumpUntil(t, find.byKey(const ValueKey('invite-code')));
@@ -201,7 +202,7 @@ void main() {
       await (await prefs(t)).setString(memberTokenKey, member);
       check('新しいコードで別の端末が参加できる');
     } else if (phase == '2') {
-      await pumpUntil(t, find.widgetWithText(ListTile, '牛乳'));
+      await pumpUntil(t, find.widgetWithText(ItemTile, '牛乳'));
       expect(find.text(familyName), findsOneWidget);
       await shot(t, '10_after_restart');
       check('再起動しても参加したまま');
@@ -222,10 +223,10 @@ void main() {
 
       await t.enterText(find.widgetWithText(TextField, '招待コード'), existingCode);
       await t.tap(find.byKey(const ValueKey('join-household')));
-      await pumpUntil(t, find.byType(ListTile));
+      await pumpUntil(t, find.byType(ItemTile));
       await settle(t);
       final title = (t.widget(find.descendant(of: find.byType(AppBar), matching: find.byType(Text)).first) as Text).data;
-      final n = find.byType(ListTile).evaluate().length;
+      final n = find.byType(ItemTile).evaluate().length;
       await shot(t, '12_joined_existing');
       check('$existingCode で参加: $title（見えている食材 $n 件）');
 

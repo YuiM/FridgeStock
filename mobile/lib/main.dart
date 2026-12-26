@@ -6,6 +6,7 @@ import 'screens/onboarding_screen.dart';
 import 'state/inventory_store.dart';
 import 'state/quick_add_store.dart';
 import 'state/session_store.dart';
+import 'theme.dart';
 
 void main() {
   final api = ApiClient();
@@ -38,15 +39,11 @@ class FridgeStockApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    ThemeData theme(Brightness b) => ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal, brightness: b),
-          inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder()),
-        );
     return MaterialApp(
       title: 'FridgeStock',
       debugShowCheckedModeBanner: false,
-      theme: theme(Brightness.light),
-      darkTheme: theme(Brightness.dark),
+      theme: fridgeTheme(Brightness.light),
+      darkTheme: fridgeTheme(Brightness.dark),
       locale: const Locale('ja'),
       supportedLocales: const [Locale('ja'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
