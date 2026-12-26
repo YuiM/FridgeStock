@@ -14,27 +14,33 @@ class StockCheck {
 
   bool get inStock => matches.isNotEmpty;
 
-  /// 例：「家にあります：牛乳 2件・計 3本・いちばん近い期限 2日超過」。
+  /// 答え。画面でいちばん大きい字にする（docs/design.md）
+  String get answer => inStock ? '家にあります' : '家にありません';
+
+  /// 量と場所。例：「牛乳 1本（冷蔵）」「卵 2件・計 10個」。家になければ null。
   /// 名前や単位がそろわないとき（「ぎゅう」で牛乳と牛肉）は合計を出さない
-  String label(DateTime today) {
-    if (matches.isEmpty) return '「${query.trim()}」は家にありません';
+  String? get amount {
+    if (matches.isEmpty) return null;
     final first = matches.first;
-    final sameName = matches.every((i) => normalizeFoodName(i.name) == normalizeFoodName(first.name));
-    final sameUnit = matches.every((i) => i.unit.trim() == first.unit.trim());
-    final parts = <String>[];
-    if (matches.length == 1) {
-      parts.add('${first.name} ${first.quantityLabel}（${first.location.label}）');
-    } else {
-      final total = matches.fold<double>(0, (s, i) => s + i.quantity);
-      parts.add(sameName ? '${first.name} ${matches.length}件' : '${matches.length}件');
-      if (sameName && sameUnit) parts.add('計 ${formatQuantity(total)}${first.unit}');
-    }
-    if (first.expiryDate != null) {
-      final nearest = first.expiryLabel(today);
-      parts.add(matches.length == 1 || sameName ? 'いちばん近い期限 $nearest' : 'いちばん近い期限 $nearest（${first.name}）');
-    }
-    return '家にあります：${parts.join('・')}';
+    if (matches.length == 1) return '${first.name} ${first.quantityLabel}（${first.location.label}）';
+    if (!_sameName) return '${matches.length}件';
+    final count = '${first.name} ${matches.length}件';
+    if (matches.any((i) => i.unit.trim() != first.unit.trim())) return count;
+    final total = matches.fold<double>(0, (s, i) => s + i.quantity);
+    return '$count・計 ${formatQuantity(total)}${first.unit}';
   }
+
+  /// 期限。例：「期限は明日まで」「いちばん近い期限は2日超過（牛肉）」。期限のある物がなければ null
+  String? nearestExpiry(DateTime today) {
+    final first = matches.firstOrNull;
+    if (first == null || first.expiryDate == null) return null;
+    final label = first.expiryLabel(today);
+    if (matches.length == 1) return '期限は$label';
+    return 'いちばん近い期限は$label${_sameName ? '' : '（${first.name}）'}';
+  }
+
+  bool get _sameName =>
+      matches.every((i) => normalizeFoodName(i.name) == normalizeFoodName(matches.first.name));
 
   /// 場所で絞り込んでいて、ほかの場所にだけある件数（絞り込みなしなら 0）
   int hiddenBy(StorageLocation? filter) =>

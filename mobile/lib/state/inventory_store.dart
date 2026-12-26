@@ -78,8 +78,6 @@ class InventoryStore extends ChangeNotifier {
 
   /// 読み込んだ在庫を、いまの絞り込み・検索で当てはめる。前に読んだ中身から変わっていれば true
   bool _apply(List<Item> all, InventorySummary s) {
-    final q = query;
-    final loc = locationFilter;
     final signature = [
       for (final i in all) i.signature,
       '${s.total}/${s.expired}/${s.expiringSoon}',
@@ -87,14 +85,21 @@ class InventoryStore extends ChangeNotifier {
     final changed = signature != _loadedSignature || error != null;
     _loadedSignature = signature;
     this.all = all;
+    _filter();
+    summary = s;
+    error = null;
+    return changed;
+  }
+
+  /// 読み込んである在庫を、いまの絞り込み・検索で絞り、「家にある？」の答えを出す
+  void _filter() {
+    final q = query;
+    final loc = locationFilter;
     items = all
         .where((i) => loc == null || i.location == loc)
         .where((i) => FoodGuide.matchesQuery(i.name, q))
         .toList();
     stockCheck = q.trim().isEmpty ? null : checkStock(q, all);
-    summary = s;
-    error = null;
-    return changed;
   }
 
   Future<void> refresh() async {
@@ -152,6 +157,8 @@ class InventoryStore extends ChangeNotifier {
 
   Future<void> setQuery(String q) {
     query = q;
+    // 店内の弱い電波でも待たせないように、読み込んである在庫で先に答え、そのあと読み直す（F-045）
+    if (_loadedSignature != null) _filter();
     return refresh();
   }
 

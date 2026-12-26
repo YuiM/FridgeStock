@@ -5,11 +5,15 @@ import '../models/item.dart';
 import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
 import '../state/stock_check.dart';
+import '../theme.dart';
 import 'remeasure_on_fonts_load.dart';
 import 'snack.dart';
 
+/// 候補を押してから、この時間は並びを変えない
+const quickAddOrderHold = Duration(seconds: 10);
+
 /// 「よく買う物」の候補。タップで前回と同じ内容をすぐ追加し、長押しで候補から外す。
-/// ホーム（横に1列）と追加画面（折り返し）の両方で使う。
+/// ホームの下の帯（横に1列）と追加画面（折り返し）の両方で使う。
 class QuickAddBar extends StatefulWidget {
   const QuickAddBar({
     super.key,
@@ -22,7 +26,7 @@ class QuickAddBar extends StatefulWidget {
   final InventoryStore store;
   final QuickAddStore quickAdd;
 
-  /// true なら横にスクロールする1列（ホーム用）
+  /// true なら横にスクロールする1列（ホームの下の帯用）
   final bool singleLine;
 
   /// false なら押せない（追加画面で保存中など）
@@ -37,6 +41,23 @@ class _QuickAddBarState extends State<QuickAddBar> {
   final Map<String, int> _added = {};
   bool _busy = false;
 
+  /// 最後にこの候補を押した時刻と、そのときの並び（[_ordered]）
+  DateTime? _lastTap;
+  List<String> _order = const [];
+
+  /// 押した物は次から先頭に来るが、押した直後に並べ替えると、二度触れたときに隣の物まで入ってしまう。
+  /// [quickAddOrderHold] のあいだは並びを変えず、新しい物は後ろに足す
+  List<QuickAddTemplate> _ordered(List<QuickAddTemplate> list) {
+    final last = _lastTap;
+    if (last != null && DateTime.now().difference(last) < quickAddOrderHold) {
+      final byName = {for (final t in list) t.name: t};
+      final kept = [for (final name in _order) ?byName.remove(name)];
+      return [...kept, ...byName.values];
+    }
+    _order = [for (final t in list) t.name];
+    return list;
+  }
+
   DateTime get _today {
     final n = DateTime.now();
     return DateTime(n.year, n.month, n.day);
@@ -49,7 +70,10 @@ class _QuickAddBarState extends State<QuickAddBar> {
 
   Future<void> _add(QuickAddTemplate t) async {
     final input = t.toInput(_today);
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _lastTap = DateTime.now();
+    });
     try {
       final outcome = await widget.store.addOrMerge(input);
       final previous = await widget.quickAdd.record(input);
@@ -148,42 +172,58 @@ class _QuickAddBarState extends State<QuickAddBar> {
     );
   }
 
+  /// ホームの下の帯のボタン。入れた物には ✓ と ×n を付ける
+  Widget _bandButton(QuickAddTemplate t) {
+    final n = _added[t.name];
+    final color = ShelfColors.of(context).onBand;
+    return Semantics(
+      onLongPressHint: '候補から外す',
+      child: RemeasureOnFontsLoad(child: OutlinedButton(
+        key: ValueKey('quick-add-${t.name}'),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: color,
+          // 追加の通信中（押せないあいだ）も色を変えない。帯がちらつかないように
+          disabledForegroundColor: color,
+          side: BorderSide(color: color, width: 1.5),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          minimumSize: const Size(48, 48),
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+        ),
+        onPressed: (_busy || !widget.enabled) ? null : () => _add(t),
+        onLongPress: _busy ? null : () => _confirmForget(t),
+        child: Text(
+          [if (n != null) '✓', t.name, if (n != null && n > 1) '×$n'].join(' '),
+          semanticsLabel: '「${t.name}」を追加${n == null ? '' : '（$n回追加しました）'}',
+        ),
+      )),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: widget.quickAdd,
       builder: (context, _) {
-        final list = widget.quickAdd.suggestions();
+        final list = _ordered(widget.quickAdd.suggestions());
         if (list.isEmpty) return const SizedBox.shrink();
-        final textTheme = Theme.of(context).textTheme;
         if (widget.singleLine) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                child: Text(
-                  'よく買う物（タップで追加・長押しで外す）',
-                  style: textTheme.labelMedium,
-                ),
-              ),
-              SingleChildScrollView(
-                key: const ValueKey('home-quick-add'),
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-                child: Row(
-                  children: [
-                    for (final t in list)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: _chip(t),
-                      ),
-                  ],
-                ),
-              ),
-            ],
+          return SingleChildScrollView(
+            key: const ValueKey('home-quick-add'),
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              children: [
+                for (final t in list)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: _bandButton(t),
+                  ),
+              ],
+            ),
           );
         }
+        final textTheme = Theme.of(context).textTheme;
         return Padding(
           padding: const EdgeInsets.only(bottom: 20),
           child: Column(

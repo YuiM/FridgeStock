@@ -389,7 +389,8 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
       body: Form(
         key: _formKey,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          // 下の余白は、ホームから残っているお知らせ（取り消す）に「捨てた」が隠れないため（F-040）
+          padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.textScalerOf(context).scale(72)),
           children: [
             if (!_isEdit && widget.quickAdd != null)
               QuickAddBar(store: widget.store, quickAdd: widget.quickAdd!, enabled: !_saving),
