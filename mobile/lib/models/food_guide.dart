@@ -21,34 +21,84 @@ class FoodGuide {
   /// 名前から目安を探す。完全に同じ名前・読みを優先し、なければ名前の終わりにある語
   /// （「低脂肪牛乳」→ 牛乳、「いちごジャム」→ ジャム。物の種類は最後の語で決まる）、
   /// それもなければ途中に含まれる語。どちらも長い語を優先する。見つからなければ null。
+  /// ただし、ほかの部分により早く傷む物があればそちらにする（「ぶり大根」→ ぶり、「えびマヨ」→ えび）。
   static FoodGuide? lookup(String name) {
     final q = normalizeFoodName(name);
     if (q.isEmpty) return null;
     final exact = _index[q];
     if (exact != null) return exact;
     FoodGuide? best;
-    var bestLen = 0;
+    var bestKey = '';
     var bestAtEnd = false;
     for (final MapEntry(:key, :value) in _index.entries) {
       // 1文字の語（卵・水など）は「水菜」に「水」が含まれるような取り違えが多いので、完全一致だけ
       if (key.length < 2 || !q.contains(key)) continue;
       final atEnd = q.endsWith(key) && !_flavors.contains(key);
-      if (atEnd == bestAtEnd ? key.length > bestLen : atEnd) {
+      if (atEnd == bestAtEnd ? key.length > bestKey.length : atEnd) {
         best = value;
-        bestLen = key.length;
+        bestKey = key;
         bestAtEnd = atEnd;
       }
     }
-    return best;
+    if (best == null) return null;
+    final rest = bestAtEnd ? q.substring(0, q.length - bestKey.length) : q.replaceFirst(bestKey, '|');
+    return _soonerSpoiled(rest, best, bestKey);
   }
 
+  /// 名前の残りの部分 [rest] に、[picked] より早く傷む物があればそれを返す（なければ [picked]）。
+  /// 期限の目安が長すぎるより短すぎるほうが安全なので、迷ったら短いほうにする。
+  static FoodGuide _soonerSpoiled(String rest, FoodGuide picked, String pickedKey) {
+    var result = picked;
+    // 「唐揚げ用鶏肉」の唐揚げは使いみちなので、数えない
+    var left = rest.replaceFirst(RegExp(r'^.*用$'), '');
+    // 長い語から見て、見た語は消す（「たらこ」の中の「たら」を数えない）
+    for (final MapEntry(:key, :value) in _byLength) {
+      // 1文字は、取り違えのない魚の漢字（「鮭」「鯖」「鮨」）だけ
+      if (key.length < 2 && !(_isChilled(value) && _isKanji(key))) continue;
+      if (!left.contains(key)) continue;
+      left = left.replaceAll(key, '|');
+      // 「いちごジャム」「トマトケチャップ」は、もとの果物・野菜より長くもつ。肉・魚・惣菜は除かない
+      if (!_isChilled(value) && _preserved.contains(pickedKey)) continue;
+      // 肉・魚・惣菜を常温にしない（「ツナ缶の鶏肉」「バゲットの鶏肉」）
+      if (_isChilled(result) && value.location == StorageLocation.pantry) continue;
+      final needsFridge = _isChilled(value) && result.location == StorageLocation.pantry;
+      if (needsFridge || _daysOf(value) < _daysOf(result)) result = value;
+    }
+    return result;
+  }
+
+  static final List<MapEntry<String, FoodGuide>> _byLength = _index.entries.toList()
+    ..sort((a, b) => b.key.length.compareTo(a.key.length));
+
+  /// 冷蔵庫に入れる肉・魚・惣菜
+  static bool _isChilled(FoodGuide g) =>
+      const {'meat', 'fish', 'prepared'}.contains(g.category) && g.location == StorageLocation.fridge;
+
+  static int _daysOf(FoodGuide g) => g.days ?? 1 << 30;
+
+  static bool _isKanji(String key) => key.runes.every((c) => c >= 0x4E00 && c <= 0x9FFF);
+
+  /// 果物・野菜などから作り、もとの物より長くもつ物
+  static const _preserved = {
+    'じゃむ', 'ぜりー', 'じゅーす', 'あいす', 'あいすくりーむ', 'ぷりん', 'よーぐると', 'けちゃっぷ', 'どれっしんぐ',
+  };
+
   /// 登録するときに入れる目安（分類・単位・場所・期限）。[lookup] と違い、「冷凍〜」は冷凍庫の目安にする
-  /// （「冷凍えび」を えび＝冷蔵・2日 にしない）。どの食材かを知りたいときは [lookup] を使う。
+  /// （「冷凍えび」を えび＝冷蔵・2日 にしない）、切ってある果物・野菜は丸ごとより短くする（「カットメロン」）。
+  /// どの食材かを知りたいときは [lookup] を使う。
   static FoodGuide? estimate(String name) {
     final guide = lookup(name);
     final q = normalizeFoodName(name);
-    if (!q.startsWith('冷凍') && !q.startsWith('れいとう')) return guide;
-    return guide?.location == StorageLocation.freezer ? guide : _index['冷凍食品'];
+    if (q.startsWith('冷凍') || q.startsWith('れいとう')) {
+      return guide?.location == StorageLocation.freezer ? guide : _index['冷凍食品'];
+    }
+    // 果物は後ろに付いても切ってある物（「すいか カット」）。野菜は「白菜 1/4カット」が多いので、前に付いたときだけ
+    if (guide?.category == 'fruit' && q.contains('かっと')) return _index['かっとふるーつ'];
+    if (guide?.category == 'vegetable' && q.startsWith('かっと')) {
+      final cut = _index['かっと野菜']!;
+      return _daysOf(guide!) < _daysOf(cut) ? guide : cut;
+    }
+    return guide;
   }
 
   /// 検索語が、この名前の物に当たるか（F-021）。表記ゆれ（ひらがな・カタカナ・全角英数字）と、
@@ -95,7 +145,8 @@ class FoodGuide {
   /// 名前の後ろに「味」として付きやすい語（「ポテトチップス うすしお」「カップ麺 しょうゆ」）。最後にあっても優先しない
   static const _flavors = {
     'しお', 'しょうゆ', '醤油', 'みそ', '味噌', 'こんそめ', 'だし', 'わさび', 'からし', 'ごま', '胡麻',
-    'のり', '海苔', 'れもん', 'めんたいこ', '明太子', 'ちーず',
+    'のり', '海苔', 'れもん', 'めんたいこ', '明太子', 'ちーず', 'こしょう', '胡椒', 'ぽんず', 'ぽん酢',
+    'にんにく', 'しょうが', '生姜',
   };
 
   static final Map<String, FoodGuide> _index = {
@@ -172,7 +223,7 @@ const _all = <FoodGuide>[
   FoodGuide._(['牛こま', 'ぎゅうこま', '牛こま切れ'], 'meat', 'パック', _fridge, 3),
   FoodGuide._(['牛切り落とし', 'ぎゅうきりおとし'], 'meat', 'パック', _fridge, 3),
   FoodGuide._(['レバー'], 'meat', 'パック', _fridge, 1),
-  FoodGuide._(['サラダチキン'], 'meat', '個', _fridge, 7),
+  FoodGuide._(['サラダチキン'], 'meat', '個', _fridge, 2),
   // 魚
   FoodGuide._(['鮭', 'さけ', 'しゃけ', 'サーモン', '塩鮭', 'しおさけ', 'しおじゃけ'], 'fish', 'パック', _fridge, 2),
   FoodGuide._(['刺身', 'さしみ', 'お刺身'], 'fish', 'パック', _fridge, 1),
@@ -282,6 +333,7 @@ const _all = <FoodGuide>[
   FoodGuide._(['パイナップル'], 'fruit', '個', _pantry, 4),
   FoodGuide._(['さくらんぼ'], 'fruit', 'パック', _fridge, 3),
   FoodGuide._(['ブルーベリー'], 'fruit', 'パック', _fridge, 4),
+  FoodGuide._(['カットフルーツ'], 'fruit', 'パック', _fridge, 1),
   // 豆腐・大豆・漬物など
   FoodGuide._(['豆腐', 'とうふ'], 'other', '丁', _fridge, 5),
   FoodGuide._(['納豆', 'なっとう'], 'other', 'パック', _fridge, 7),
@@ -321,6 +373,7 @@ const _all = <FoodGuide>[
   FoodGuide._(['そうめん', '素麺'], 'other', '袋', _pantry, null),
   FoodGuide._(['カップ麺', 'カップラーメン'], 'other', '個', _pantry, 60),
   FoodGuide._(['インスタントラーメン', '袋麺'], 'other', '袋', _pantry, 60),
+  FoodGuide._(['チキンラーメン'], 'other', '袋', _pantry, 60),
   FoodGuide._(['シリアル'], 'other', '袋', _pantry, 30),
   FoodGuide._(['コーンフレーク'], 'other', '袋', _pantry, 30),
   FoodGuide._(['グラノーラ'], 'other', '袋', _pantry, 30),
@@ -330,6 +383,7 @@ const _all = <FoodGuide>[
   FoodGuide._(['ホットケーキミックス'], 'other', '袋', _pantry, null),
   FoodGuide._(['唐揚げ粉', 'からあげ粉', 'から揚げ粉'], 'other', '袋', _pantry, null),
   FoodGuide._(['天ぷら粉', 'てんぷら粉'], 'other', '袋', _pantry, null),
+  FoodGuide._(['たこ焼き粉', 'たこやき粉'], 'other', '袋', _pantry, null),
   FoodGuide._(['鏡餅', 'かがみもち'], 'other', '個', _pantry, 14),
   // 惣菜・作り置き
   FoodGuide._(['惣菜', 'そうざい', 'お惣菜'], 'prepared', 'パック', _fridge, 1),
@@ -374,8 +428,8 @@ const _all = <FoodGuide>[
   FoodGuide._(['缶コーヒー', 'かんこーひー'], 'drink', '本', _pantry, 90),
   FoodGuide._(['コーヒー'], 'drink', '本', _fridge, 30),
   FoodGuide._(['紅茶', 'こうちゃ'], 'drink', '本', _fridge, 30),
-  FoodGuide._(['ミルクティー'], 'drink', '本', _fridge, 30),
-  FoodGuide._(['レモンティー'], 'drink', '本', _fridge, 30),
+  FoodGuide._(['ミルクティー'], 'drink', '本', _fridge, 7),
+  FoodGuide._(['レモンティー'], 'drink', '本', _fridge, 7),
   FoodGuide._(['カフェオレ'], 'drink', '本', _fridge, 7),
   FoodGuide._(['カフェラテ'], 'drink', '本', _fridge, 7),
   FoodGuide._(['ヤクルト'], 'drink', '本', _fridge, 14),
@@ -390,7 +444,7 @@ const _all = <FoodGuide>[
   FoodGuide._(['味噌', 'みそ'], 'seasoning', '個', _fridge, null),
   FoodGuide._(['マヨネーズ', 'マヨ'], 'seasoning', '本', _fridge, 30),
   FoodGuide._(['ケチャップ'], 'seasoning', '本', _fridge, 30),
-  FoodGuide._(['ドレッシング'], 'seasoning', '本', _fridge, 30),
+  FoodGuide._(['ドレッシング', 'サラダドレッシング'], 'seasoning', '本', _fridge, 30),
   FoodGuide._(['ソース'], 'seasoning', '本', _pantry, null),
   FoodGuide._(['めんつゆ', '麺つゆ'], 'seasoning', '本', _fridge, 30),
   FoodGuide._(['ポン酢', 'ぽんず'], 'seasoning', '本', _fridge, 30),
@@ -407,7 +461,9 @@ const _all = <FoodGuide>[
   FoodGuide._(['オリーブオイル'], 'seasoning', '本', _pantry, null),
   FoodGuide._(['ジャム'], 'seasoning', '本', _fridge, 30),
   FoodGuide._(['はちみつ', '蜂蜜'], 'seasoning', '本', _pantry, null),
-  FoodGuide._(['わさび', 'チューブ'], 'seasoning', '本', _fridge, 30),
+  FoodGuide._(['わさび'], 'seasoning', '本', _fridge, 30),
+  FoodGuide._(['にんにくチューブ', 'おろしにんにく'], 'seasoning', '本', _fridge, 30),
+  FoodGuide._(['しょうがチューブ', '生姜チューブ', 'おろししょうが', 'おろし生姜'], 'seasoning', '本', _fridge, 30),
   FoodGuide._(['からし', '辛子'], 'seasoning', '本', _fridge, 30),
   FoodGuide._(['コンソメ', 'だし', '出汁', 'ほんだし'], 'seasoning', '袋', _pantry, null),
   // 名前の候補（F-025③）で「とり」→「コンソメ」と出ないよう、別の物は別の行にする
@@ -423,6 +479,11 @@ const _all = <FoodGuide>[
   FoodGuide._(['ごま', '胡麻'], 'seasoning', '袋', _pantry, null),
   FoodGuide._(['いりごま'], 'seasoning', '袋', _pantry, null),
   FoodGuide._(['すりごま'], 'seasoning', '袋', _pantry, null),
+  // 材料の名前（かつお・ご飯・とんかつ）で始まるが、日もちする物
+  FoodGuide._(['かつおだし'], 'seasoning', '袋', _pantry, null),
+  FoodGuide._(['ごはんですよ'], 'seasoning', '個', _fridge, 30),
+  FoodGuide._(['炊き込みご飯の素', 'たきこみごはんのもと'], 'seasoning', '袋', _pantry, null),
+  FoodGuide._(['とんかつソース'], 'seasoning', '本', _pantry, null),
   // 冷凍食品
   FoodGuide._(['冷凍食品', 'れいとうしょくひん'], 'frozen', '袋', _freezer, 30),
   FoodGuide._(['冷凍うどん', 'れいとううどん'], 'frozen', '袋', _freezer, 30),

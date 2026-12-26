@@ -105,7 +105,8 @@ String? _ingredientOf(Item item) {
       if (keys.contains(n)) {
         // 「焼きそば」「油揚げ」のように、辞書の名前そのものなら加工品の語があってもよい
         if (n == name || !processed) return guide.name;
-      } else if (!processed && keys.any((k) => !_exactOnly.contains(k) && n.endsWith(k))) {
+      } else if (!processed &&
+          keys.any((k) => !_exactOnly.contains(k) && n.endsWith(k) && !_mixed(n.substring(0, n.length - k.length)))) {
         return guide.name;
       }
     }
@@ -115,6 +116,17 @@ String? _ingredientOf(Item item) {
   }
   return null;
 }
+
+/// 材料の前に別の食材の名前が付いているか（「ぶり大根」「バターコーン」は料理なので、生の材料とみなさない）。
+/// 「塩さば」のような調味料は除く
+bool _mixed(String before) {
+  if (before.length < 2) return _dishFish.contains(before);
+  final guide = FoodGuide.lookup(before);
+  return guide != null && guide.category != 'seasoning';
+}
+
+/// 1文字で魚とわかる漢字（「鮭大根」）
+const _dishFish = {'鮭', '鯖', '鯵', '鰯', '鰤', '鱈', '鮪', '鰹', '鰻', '蟹', '蛸'};
 
 /// 前に別の語が付くと加工品・別の物になりやすい語（「サラダチキン」「メロンパン」「ココナッツミルク」）
 const _exactOnly = {'ちきん', 'ぽーく', 'びーふ', 'さーもん', 'えっぐ', 'みるく', 'ぱん'};

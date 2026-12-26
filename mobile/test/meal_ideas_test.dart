@@ -72,6 +72,13 @@ void main() {
     }
   });
 
+  test('ほかの食材と組み合わせた料理は、生の材料とみなさない（確認役の指摘）', () {
+    for (final n in ['ぶり大根', '手羽元大根', '豚バラ大根', '鮭大根', 'えびマヨ', 'ほうれん草ベーコン', 'バター豚肉']) {
+      expect(mealIdeas([item(n, 1)], today, limit: 100), isEmpty, reason: n);
+    }
+    expect(mealIdeas([item('塩さば', 1)], today, limit: 100), isNotEmpty);
+  });
+
   test('産地・種類・量・切り方が付いていても材料とみなす', () {
     const cases = {
       '鶏もも肉': 'から揚げ',

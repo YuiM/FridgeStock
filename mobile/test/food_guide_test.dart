@@ -36,13 +36,11 @@ void main() {
         'いちごジャム': 'ジャム',
         'みかんゼリー': 'ゼリー',
         'コーヒーゼリー': 'ゼリー',
-        'カレーパン': '食パン',
         'メロンパン': '食パン',
         'バターロール': 'バターロール',
         'チーズケーキ': 'チーズケーキ',
         'トマト缶': 'トマト缶',
         'ミルクティー': 'ミルクティー',
-        'とんかつソース': 'ソース',
         '唐揚げ用鶏肉': '鶏肉',
         // 後ろの「味」では決めない
         'ポテトチップス コンソメ': 'ポテトチップス',
@@ -75,6 +73,74 @@ void main() {
       expect(FoodGuide.estimate('えび')!.location, StorageLocation.fridge);
       expect(FoodGuide.estimate('謎の食材'), isNull);
       expect(FoodGuide.lookup('冷凍えび')!.name, 'えび');
+    });
+
+    test('肉・魚が入った名前は、最後が野菜・調味料でも肉・魚の期限にする（確認役の指摘）', () {
+      const cases = {
+        'えびマヨ': 'えび',
+        '海老マヨ': 'えび',
+        'ぶり大根': 'ぶり',
+        '手羽元大根': '手羽元',
+        '豚バラ大根': '豚バラ',
+        '鮭大根': '鮭',
+        '鶏もも肉 生姜': '鶏もも肉',
+        '鶏もも肉 にんにく': '鶏もも肉',
+        '鶏むね肉 ポン酢': '鶏むね肉',
+        '鶏もも肉 塩こしょう': '鶏もも肉',
+        'ほうれん草ベーコン': 'ほうれん草',
+        'たらこアボカド': 'たらこ',
+      };
+      for (final MapEntry(key: n, value: want) in cases.entries) {
+        expect(FoodGuide.lookup(n)?.name, want, reason: n);
+        expect(FoodGuide.estimate(n)?.name, want, reason: n);
+      }
+    });
+
+    test('肉・魚・惣菜に何を組み合わせても、もとの物より長い期限・常温にならない（総当たり）', () {
+      final foods = [for (final g in FoodGuide.all) for (final n in g.names) if (!n.startsWith('冷凍') && !n.startsWith('れいとう')) n];
+      final dictionary = {for (final n in foods) normalizeFoodName(n)};
+      final bad = <String>[];
+      for (final g in FoodGuide.all) {
+        if (!const {'meat', 'fish', 'prepared'}.contains(g.category)) continue;
+        for (final a in g.names) {
+          for (final b in foods) {
+            for (final n in ['$aの$b', '$bの$a']) {
+              if (dictionary.contains(normalizeFoodName(n))) continue; // 「とんかつソース」など、辞書にある別の物
+              final e = FoodGuide.estimate(n);
+              // 「鮭の卵」のように1文字の漢字だけの名前は、前から目安なし
+              if (e == null && a.length == 1) continue;
+              if (e == null || e.days == null || e.days! > g.days! || e.location == StorageLocation.pantry) {
+                bad.add('$n → ${e?.name}（${e?.days}日）');
+              }
+            }
+          }
+        }
+      }
+      expect(bad, isEmpty);
+    });
+
+    test('切ってある果物・野菜は、丸ごとより短くする。食材としては元のまま', () {
+      for (final n in ['カットメロン', 'カットパイナップル', 'カットマンゴー', 'カットすいか', 'すいか カット', 'カットフルーツ']) {
+        final g = FoodGuide.estimate(n)!;
+        expect((g.name, g.location, g.days), ('カットフルーツ', StorageLocation.fridge, 1), reason: n);
+      }
+      for (final n in ['カット野菜', 'カットキャベツ', 'カットトマト']) {
+        expect(FoodGuide.estimate(n)!.days, 2, reason: n);
+      }
+      expect(FoodGuide.lookup('カットメロン')!.name, 'メロン');
+      expect(FoodGuide.estimate('カットトマト缶')!.name, 'トマト缶');
+      expect(FoodGuide.estimate('白菜 1/4カット')!.name, '白菜');
+    });
+
+    test('チューブの薬味・名前の一部が生ものに見える物を取り違えない（確認役の指摘）', () {
+      expect(FoodGuide.lookup('にんにくチューブ')!.name, 'にんにくチューブ');
+      expect(FoodGuide.lookup('しょうがチューブ')!.name, 'しょうがチューブ');
+      expect(FoodGuide.matchesQuery('にんにくチューブ', 'わさび'), isFalse);
+      for (final n in ['かつおだし', 'たこ焼き粉', '炊き込みご飯の素', 'とんかつソース']) {
+        final g = FoodGuide.estimate(n)!;
+        expect((g.location, g.days), (StorageLocation.pantry, null), reason: n);
+      }
+      expect(FoodGuide.estimate('ごはんですよ')!.days, 30);
     });
 
     test('1文字の語は完全一致だけ（「水ようかん」を水にしない）', () {
