@@ -112,6 +112,8 @@ for _ in $(seq 1 20); do
   if curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
     echo "OK: http://127.0.0.1:$PORT （ログ: $LOG_DIR/server.log）"
     if [ "$STEP" = all ]; then
+      # 手で入れ直したので、自動の反映が残した「途中」「失敗」の印を消す（残すと、次の自動の反映が古い版へ戻してしまう）
+      rm -f "$HOME_DIR/updating" "$HOME_DIR/failed-sha"
       # 手で入れたときも、入っている版を auto-update.sh に伝える（コミットしていない変更があれば「不明」にする）
       if [ -z "$(git -C "$REPO" status --porcelain)" ]; then git -C "$REPO" rev-parse HEAD > "$HOME_DIR/deployed-sha"
       else rm -f "$HOME_DIR/deployed-sha"; fi

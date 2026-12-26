@@ -119,7 +119,8 @@ for m in dead open; do
 done
 [ "$(cat "$H/deployed-sha")" = "$GOOD" ] || { echo "× 失敗したときに版の記録が変わった"; FAIL=1; }
 echo ok > backend/src/mode; echo stuck > mobile/lib/app; commit stuck
-FAKE_STUCK=1 check "前のプロセスが答え続けていたら、反映したことにしない" 20 v2 "起動しない"
+FAKE_STUCK=1 check "前のプロセスが答え続けていたら、反映したことにも戻したことにもしない" 30 v2 "戻せませんでした"
+check "戻せなかったあとは、次の回がまず前の版に戻す" 20 v2 "途中で止まっていた"
 echo ok > backend/src/mode; echo v3 > mobile/lib/app; commit v3
 check "直した版は反映する" 0 v3 "反映しました"
 # 入れ替えの途中で強制終了した状態：起動しない版が bin にあり、サーバーは止まり、印とロックが残っている

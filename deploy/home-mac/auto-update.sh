@@ -59,12 +59,13 @@ healthy() {
   return 1
 }
 listener() { /usr/sbin/lsof -nP -tiTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -1; }
-# 前のプロセスが答え続けていると、新しい版が起動していなくても /health は通る。別のプロセスになるまで待つ
+# 前のプロセスが答え続けていると、入れ替えた版が起動していなくても /health は通る。
+# $1（前のプロセスの番号。空なら動いていなかった）とは別のプロセスになるまで待つ
 replaced() {
   local i now
   for i in $(seq 1 20); do
     now="$(listener)"
-    [ -n "$now" ] && [ "$now" != "$OLD_PID" ] && return 0
+    [ -n "$now" ] && [ "$now" != "$1" ] && return 0
     sleep 0.5
   done
   return 1
@@ -74,6 +75,7 @@ households() { /usr/bin/sqlite3 -cmd ".timeout 10000" "file:$DB?mode=ro" "select
 # 前の版に戻す。控えのコピーが終わってから入れ替えるので、コピーに失敗しても今あるものは消えない
 rollback() {
   say "$*。前の版に戻します"
+  local bad_pid; bad_pid="$(listener)"
   if rm -rf "${HOME_DIR:?}/bin.new" "${HOME_DIR:?}/web.new" &&
     cp -Rp "$PREV/bin" "$HOME_DIR/bin.new" && cp -Rp "$PREV/web" "$HOME_DIR/web.new"; then
     rm -rf "${HOME_DIR:?}/bin" "${HOME_DIR:?}/web"
@@ -84,7 +86,7 @@ rollback() {
         launchctl bootstrap "$DOMAIN" "$PLIST" >> "$LOG" 2>&1 && break
         sleep 2
       done
-      if healthy; then
+      if replaced "$bad_pid" && healthy; then
         rm -f "$UPDATING"
         say "前の版に戻しました"
         exit 20
@@ -97,7 +99,8 @@ rollback() {
 
 # --- 前の回が入れ替えの途中で止まっていたら、まず前の版に戻す（控えは作り直さない） ---
 if [ -e "$UPDATING" ]; then
-  URL="http://127.0.0.1:$(env_of PORT "$PREV/server.plist")"
+  PORT="$(env_of PORT "$PREV/server.plist")"
+  URL="http://127.0.0.1:$PORT"
   trap '' INT TERM HUP
   rollback "前の回が、入れ替えの途中で止まっていた"
 fi
@@ -154,7 +157,7 @@ trap '' INT TERM HUP
 date '+%F %T' > "$UPDATING" || stop_here "入れ替えの印を置けない"
 failed() { echo "$HEAD_SHA" > "$FAILED_FILE"; rollback "失敗：$*"; }
 FRIDGESTOCK_PORT="$PORT" FRIDGESTOCK_ORIGIN="$ORIGIN" deploy/home-mac/install.sh --swap-only >> "$LOG" 2>&1 || failed "入れ替えられない・起動しない"
-replaced && healthy || failed "新しいサーバーが起動しない"
+replaced "$OLD_PID" && healthy || failed "新しいサーバーが起動しない"
 cmp -s <(curl -fsS -m 20 "$URL/main.dart.js") mobile/build/web/main.dart.js || failed "配っている画面が、作った物と違う"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$URL/api/items")" = 401 ] || failed "参加していない人の在庫の取得が断られない"
 [ "$(/usr/bin/sqlite3 -cmd '.timeout 10000' "file:$DB?mode=ro" 'pragma quick_check')" = ok ] || failed "DB が読めない"
