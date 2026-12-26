@@ -5,6 +5,9 @@ import '../models/food_guide.dart';
 import '../models/item.dart';
 import 'stock_check.dart';
 
+/// 最後に読めてからこの時間がたったら、読み直すまで「最新ではないかもしれない」と知らせる（ふだんは30秒ごとに読んでいる）
+const staleAfter = Duration(minutes: 1);
+
 /// 在庫一覧の状態。画面はこれを ListenableBuilder で購読する。
 class InventoryStore extends ChangeNotifier {
   InventoryStore(this.api, {this.onUnauthorized});
@@ -32,6 +35,21 @@ class InventoryStore extends ChangeNotifier {
 
   /// 検索中の「家にある？」の答え（F-030②）。場所の絞り込みに関係なく家族の在庫すべてから。検索していなければ null
   StockCheck? stockCheck;
+
+  /// 最後に在庫を読めた時刻
+  DateTime? loadedAt;
+
+  /// 出している一覧・答えが、最新ではないかもしれない（検索・絞り込みのあとの読み直しに失敗した）。
+  /// 圏外の店でも「家にある？」に答えられるように一覧は残し、画面で [loadedAt] の時点の内容だと知らせる
+  bool stale = false;
+
+  /// 手元の一覧が、在庫を変える前のものかもしれない。変えたあとの読み直し（[refresh]）を始めてから、読めるまで
+  bool _outdated = false;
+
+  /// [_outdated] の一覧・答えを画面に出さない（数量が古く、「使った」を二重に押せてしまうため）。
+  /// 読めなかったとき・読み直しの途中に検索や絞り込みをしたときに立てる。
+  /// ふつうの読み直しでは立てず、一覧を出したままにする（押すたびに画面がちらつかないように）
+  bool hideList = false;
 
   int _requestId = 0;
 
@@ -78,27 +96,42 @@ class InventoryStore extends ChangeNotifier {
 
   /// 読み込んだ在庫を、いまの絞り込み・検索で当てはめる。前に読んだ中身から変わっていれば true
   bool _apply(List<Item> all, InventorySummary s) {
-    final q = query;
-    final loc = locationFilter;
     final signature = [
       for (final i in all) i.signature,
       '${s.total}/${s.expired}/${s.expiringSoon}',
     ].join('\n');
-    final changed = signature != _loadedSignature || error != null;
+    final changed = signature != _loadedSignature || error != null || stale || hideList;
     _loadedSignature = signature;
+    loadedAt = DateTime.now();
+    stale = false;
+    _outdated = false;
+    hideList = false;
     this.all = all;
-    items = all
-        .where((i) => loc == null || i.location == loc)
-        .where((i) => FoodGuide.matchesQuery(i.name, q))
-        .toList();
-    stockCheck = q.trim().isEmpty ? null : checkStock(q, all);
+    _filter();
     summary = s;
     error = null;
     return changed;
   }
 
-  Future<void> refresh() async {
+  /// 読み込んである在庫を、いまの絞り込み・検索で絞り、「家にある？」の答えを出す
+  void _filter() {
+    final q = query;
+    final loc = locationFilter;
+    items = all
+        .where((i) => loc == null || i.location == loc)
+        .where((i) => FoodGuide.matchesQuery(i.name, q))
+        .toList();
+    stockCheck = q.trim().isEmpty ? null : checkStock(q, all);
+  }
+
+  /// 在庫を読み直す。[keepOnFailure] なら、読めなくても前に読んだ一覧を [stale] にして残す
+  /// （在庫を変えたあとの読み直しでは使わない。変える前の数量のまま出て、二重に押されるため）
+  Future<void> refresh({bool keepOnFailure = false}) async {
     final requestId = ++_requestId;
+    if (!keepOnFailure) _outdated = true;
+    final keep = keepOnFailure && _canKeep;
+    // しばらく読めていないなら、返事を待つあいだも最新のように見せない
+    if (keep && DateTime.now().difference(loadedAt!) > staleAfter) stale = true;
     loading = true;
     error = null;
     notifyListeners();
@@ -121,7 +154,13 @@ class InventoryStore extends ChangeNotifier {
     } on ApiException catch (e) {
       if (requestId != _requestId) return;
       if (e.isUnauthorized) onUnauthorized?.call();
-      error = e.message;
+      if (keep && !e.isUnauthorized) {
+        stale = true;
+      } else {
+        error = e.message;
+        // このあとの再読み込み・検索の途中に、古い一覧を出さない
+        if (_outdated) _hideList();
+      }
     } finally {
       if (requestId == _requestId) {
         loading = false;
@@ -141,18 +180,42 @@ class InventoryStore extends ChangeNotifier {
     error = null;
     loading = false;
     _loadedSignature = null;
+    loadedAt = null;
+    stale = false;
+    _outdated = false;
+    hideList = false;
     locationFilter = null;
     query = '';
   }
 
   Future<void> setLocationFilter(StorageLocation? location) {
     locationFilter = location;
-    return refresh();
+    _filterLoaded();
+    return refresh(keepOnFailure: true);
   }
 
   Future<void> setQuery(String q) {
     query = q;
-    return refresh();
+    // 店内の弱い電波でも待たせないように、読み込んである在庫で先に答え、そのあと読み直す（F-045）
+    _filterLoaded();
+    return refresh(keepOnFailure: true);
+  }
+
+  /// 前に読んだ一覧を、そのまま出してよいか
+  bool get _canKeep => loadedAt != null && error == null && !_outdated;
+
+  /// 読み込んである在庫で先に答える。出してよい一覧でなければ、読めるまで隠す
+  void _filterLoaded() {
+    if (_canKeep) {
+      _filter();
+    } else {
+      _hideList();
+    }
+  }
+
+  void _hideList() {
+    hideList = true;
+    stockCheck = null;
   }
 
   Future<Item> add(ItemInput input) async {

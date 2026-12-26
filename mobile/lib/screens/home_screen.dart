@@ -11,8 +11,8 @@ import '../state/session_store.dart';
 import '../state/stock_check.dart';
 import '../theme.dart';
 import '../widgets/expiry_shelf.dart';
+import '../widgets/home_band.dart';
 import '../widgets/item_tile.dart';
-import '../widgets/quick_add_bar.dart';
 import '../widgets/remeasure_on_fonts_load.dart';
 import '../widgets/snack.dart';
 import '../widgets/use_soon_card.dart';
@@ -46,7 +46,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   InventoryStore get store => widget.store;
   final _searchController = TextEditingController();
-  bool _searching = false;
+  final _scroll = ScrollController();
   Timer? _debounce;
 
   /// 「買った」の通信中（二度押しで2回入らないように）
@@ -110,20 +110,28 @@ class _HomeScreenState extends State<HomeScreen> {
     _lifecycle.dispose();
     _debounce?.cancel();
     _searchController.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
+  bool get _searching => store.query.trim().isNotEmpty;
+
   void _onSearchChanged(String q) {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 300), () => store.setQuery(q));
+    _debounce = Timer(const Duration(milliseconds: 300), () => _setQuery(q));
   }
 
-  void _toggleSearch() {
-    setState(() => _searching = !_searching);
-    if (!_searching && _searchController.text.isNotEmpty) {
-      _searchController.clear();
-      store.setQuery('');
-    }
+  void _setQuery(String q) {
+    if (!mounted) return;
+    // 一覧の下のほうを見ていても、答えが見えるように上へ戻す
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    store.setQuery(q);
+  }
+
+  void _clearSearch() {
+    _debounce?.cancel();
+    _searchController.clear();
+    _setQuery('');
   }
 
   Future<void> _openForm([Item? item, String? initialName]) async {
@@ -336,27 +344,14 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildScaffold(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: _searching
-            ? TextField(
-                controller: _searchController,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  hintText: '名前で検索',
-                  border: InputBorder.none,
-                ),
-                onChanged: _onSearchChanged,
-              )
-            : ListenableBuilder(
-                listenable: widget.session,
-                builder: (context, _) =>
-                    Text(widget.session.household?.name ?? '冷蔵庫の在庫'),
-              ),
-        actions: [
-          IconButton(
-            tooltip: _searching ? '検索を閉じる' : '検索',
-            icon: Icon(_searching ? Icons.close : Icons.search),
-            onPressed: _toggleSearch,
+        title: ListenableBuilder(
+          listenable: widget.session,
+          builder: (context, _) => Text(
+            widget.session.household?.name ?? '冷蔵庫の在庫',
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
           ),
+        ),
+        actions: [
           if (widget.quickAdd != null)
             IconButton(
               tooltip: '買い物リスト',
@@ -376,56 +371,68 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openForm(),
-        icon: const Icon(Icons.add),
-        label: const Text('追加'),
-      ),
-      body: ListenableBuilder(
+      bottomNavigationBar: ListenableBuilder(
         listenable: store,
-        builder: (context, _) {
-          final discards = switch (store.discards?.label) {
-            final label? => SliverToBoxAdapter(child: _DiscardRow(label: label)),
-            null => null,
-          };
-          return RefreshIndicator(
-          // 引っぱって更新：在庫と一緒に、家族の「よく買う物」も読み直す
-          onRefresh: () => Future.wait([store.refresh(), widget.quickAdd?.refresh() ?? Future.value()]),
-          child: CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              SliverToBoxAdapter(
-                child: _LocationFilter(
-                  selected: store.locationFilter,
-                  onSelected: store.setLocationFilter,
-                ),
+        builder: (context, _) => HomeBand(
+          store: store,
+          quickAdd: widget.quickAdd,
+          showQuickAdd: !_searching,
+          // 検索して家になかったときは、打った名前を入れて開く（打ち直さなくてよいように）
+          onAdd: () => _openForm(null, store.stockCheck?.inStock == false ? store.query.trim() : null),
+        ),
+      ),
+      body: SnackTapGuard(
+        child: Column(
+          children: [
+            _SearchField(controller: _searchController, onChanged: _onSearchChanged, onClear: _clearSearch),
+            Expanded(child: ListenableBuilder(listenable: store, builder: (context, _) => _buildList(context))),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildList(BuildContext context) {
+    final discards = switch (store.discards?.label) {
+      final label? => SliverToBoxAdapter(child: _DiscardRow(label: label)),
+      null => null,
+    };
+    return RefreshIndicator(
+      // 引っぱって更新：在庫と一緒に、家族の「よく買う物」も読み直す
+      onRefresh: () => Future.wait([store.refresh(keepOnFailure: true), widget.quickAdd?.refresh() ?? Future.value()]),
+      child: CustomScrollView(
+        controller: _scroll,
+        physics: const AlwaysScrollableScrollPhysics(),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        slivers: [
+          // 検索中は場所のチップを出さず、答えを検索欄のすぐ下に置く。場所で絞り込んだままなら、答えの中で知らせる
+          if (_searching)
+            const SliverToBoxAdapter(child: SizedBox(height: 12))
+          else
+            SliverToBoxAdapter(
+              child: _LocationFilter(
+                selected: store.locationFilter,
+                onSelected: store.setLocationFilter,
               ),
-              // 絞り込みのチップより下に出す（上に出すとチップがずれ、続けて押すとカードに当たる）。
-              // 場所で絞り込んでいるあいだは、ほかの場所の期限が近い物も知らせる（F-006）。使い切った直後の行を残しているあいだは
-              // カードも変えない（高さが変わって一覧がずれないように。F-035）
-              if (!_searching && store.query.isEmpty && store.error == null && store.locationFilter != null)
-                SliverToBoxAdapter(
-                  child: UseSoonCard(
-                    stock: [...store.all, for (final g in _visibleGone) g.item],
-                    today: DateTime.now(),
-                  ),
-                ),
-              // よく買う物はホームからも1タップで追加できる（検索中は出さない）
-              if (widget.quickAdd != null && !_searching && store.query.isEmpty)
-                SliverToBoxAdapter(
-                  child: QuickAddBar(store: store, quickAdd: widget.quickAdd!, singleLine: true),
-                ),
-              if (store.loading && store.items.isEmpty)
-                const SliverToBoxAdapter(child: LinearProgressIndicator()),
-              // 捨てた物は一覧の下に置く（初めて捨てたときに出ても、行がずれない。F-035）。食材がなければ上に出す
-              if (_rows().isEmpty) ?discards,
-              ..._buildBody(context),
-              if (_rows().isNotEmpty) ?discards,
-              const SliverToBoxAdapter(child: SizedBox(height: 88)),
-            ],
-          ),
-        );
-        },
+            ),
+          // 絞り込みのチップより下に出す（上に出すとチップがずれ、続けて押すとカードに当たる）。
+          // 場所で絞り込んでいるあいだは、ほかの場所の期限が近い物も知らせる（F-006）。使い切った直後の行を残しているあいだは
+          // カードも変えない（高さが変わって一覧がずれないように。F-035）
+          if (!_searching && store.error == null && !store.hideList && store.locationFilter != null)
+            SliverToBoxAdapter(
+              child: UseSoonCard(
+                stock: [...store.all, for (final g in _visibleGone) g.item],
+                today: DateTime.now(),
+              ),
+            ),
+          if (store.loading && (store.hideList || store.items.isEmpty && store.stockCheck == null))
+            const SliverToBoxAdapter(child: LinearProgressIndicator()),
+          // 捨てた物は一覧の下に置く（初めて捨てたときに出ても、行がずれない。F-035）。食材がなければ上に出す
+          if (_rows().isEmpty && !_searching && !store.hideList) ?discards,
+          ..._buildBody(context),
+          if (_rows().isNotEmpty && !store.hideList) ?discards,
+          const SliverToBoxAdapter(child: SizedBox(height: 24)),
+        ],
       ),
     );
   }
@@ -446,12 +453,18 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ];
     }
+    // 在庫を変える前の一覧かもしれないあいだは、読めるまで出さない（上の線で読み込み中と分かる）
+    if (store.hideList) return const [];
     // 検索中は、まず「家にある？」に答える（F-030②：店で重複して買わない・買い忘れない）
-    final check = store.stockCheck;
+    // 使い切った直後の行を残しているあいだは、答えも変えない（高さが変わって、二度押しが答えの中のボタンに当たるため。F-038）
+    final kept = [for (final g in _visibleGone) if (g.query == store.query) g.item];
+    final check = store.stockCheck == null || kept.isEmpty
+        ? store.stockCheck
+        : checkStock(store.query, [...store.all, ...kept]);
     final header = check == null
         ? null
         : SliverToBoxAdapter(
-            child: _StockCheckCard(
+            child: _StockAnswer(
               check: check,
               filter: store.locationFilter,
               history: check.inStock ? null : historyFor(check.query, widget.quickAdd?.all ?? const []),
@@ -461,27 +474,38 @@ class _HomeScreenState extends State<HomeScreen> {
               onRegister: () => _openForm(null, check.query),
             ),
           );
+    // 読み直せなかったときは、一覧と答えを残したまま、いつの内容かを答えのすぐ下で知らせる
+    final stale = store.stale
+        ? SliverToBoxAdapter(
+            child: _StaleNote(
+              loadedAt: store.loadedAt!,
+              onRetry: store.loading ? null : () => store.refresh(keepOnFailure: true),
+            ),
+          )
+        : null;
     final rows = _rows();
     if (!store.loading && rows.isEmpty) {
-      if (header != null) return [header];
-      final filtered = store.locationFilter != null || store.query.isNotEmpty;
+      if (header != null) return [header, ?stale];
+      final filtered = store.locationFilter != null;
       return [
+        ?stale,
         SliverFillRemaining(
           hasScrollBody: false,
           child: _Message(
             icon: Icons.kitchen_outlined,
-            text: filtered ? '条件に合う食材はありません' : 'まだ食材がありません\n右下の「追加」から登録しましょう',
+            text: filtered ? '条件に合う食材はありません' : 'まだ食材がありません\n下の「追加」から入れましょう',
           ),
         ),
       ];
     }
     final today = DateTime.now();
     // 献立のヒントは、早めに使う棚のうち下の段に1回だけ出す（検索中・絞り込み中は出さない）
-    final hintShelf = _searching || store.query.isNotEmpty || store.locationFilter != null
+    final hintShelf = _searching || store.locationFilter != null
         ? null
         : rows.map((r) => ExpiryShelf.of(r.item, today)).where((s) => s.useSoon).lastOrNull;
     return [
       ?header,
+      ?stale,
       for (final shelf in ExpiryShelf.values)
         ..._buildShelf(shelf, [for (final r in rows) if (ExpiryShelf.of(r.item, today) == shelf) r], today, hintShelf),
     ];
@@ -630,11 +654,102 @@ class _Message extends StatelessWidget {
   }
 }
 
+/// 読み直せなかったときの知らせ。古い内容を最新のように見せない
+class _StaleNote extends StatelessWidget {
+  const _StaleNote({required this.loadedAt, required this.onRetry});
+
+  final DateTime loadedAt;
+
+  /// null なら押せない（読み直しの途中）
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final sameDay = now.year == loadedAt.year && now.month == loadedAt.month && now.day == loadedAt.day;
+    final time = '${sameDay ? '' : '${loadedAt.month}/${loadedAt.day} '}'
+        '${loadedAt.hour}:${loadedAt.minute.toString().padLeft(2, '0')}';
+    return Padding(
+      key: const ValueKey('stale-note'),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      child: Wrap(
+        spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              '$timeの時点の内容です。最新ではないかもしれません',
+              style: TextStyle(fontSize: 14, height: 1.5, color: Theme.of(context).colorScheme.onSurface),
+            ),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(minimumSize: const Size(48, 48), padding: EdgeInsets.zero),
+            onPressed: onRetry,
+            child: Text(onRetry == null ? '読み込み中' : '再読み込み'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// いつも上に出しておく検索欄（docs/design.md：家にあるかを、いちばん先に）
+class _SearchField extends StatelessWidget {
+  const _SearchField({required this.controller, required this.onChanged, required this.onClear});
+
+  final TextEditingController controller;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    // 文字が大きいときは、欄に入りきるように短く言う
+    final large = MediaQuery.textScalerOf(context).scale(16) / 16 > stackedTextScale;
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(8),
+      borderSide: BorderSide(color: scheme.primary, width: 2),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+      child: ValueListenableBuilder(
+        valueListenable: controller,
+        builder: (context, value, _) => TextField(
+          key: const ValueKey('home-search'),
+          controller: controller,
+          onChanged: onChanged,
+          textInputAction: TextInputAction.search,
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+          decoration: InputDecoration(
+            hintText: large ? '家にある？' : '家にある？ 名前でさがす',
+            hintStyle: TextStyle(fontSize: 17, fontWeight: FontWeight.normal, color: scheme.onSurfaceVariant),
+            prefixIcon: Icon(Icons.search, color: scheme.onSurface),
+            suffixIcon: value.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: '検索を消す',
+                    icon: Icon(Icons.close, color: scheme.onSurface),
+                    onPressed: onClear,
+                  ),
+            filled: true,
+            fillColor: scheme.surface,
+            constraints: const BoxConstraints(minHeight: 52),
+            contentPadding: const EdgeInsets.symmetric(vertical: 12),
+            enabledBorder: border,
+            focusedBorder: border,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 検索したときの「家にある？」の答え（F-030②）。
 /// 家にあれば合計と一番近い期限、場所で絞り込んでいて見えていない物があれば知らせる。
 /// 家になければはっきり「家にありません」と言い、前回の内容でそのまま「買った」を押せる
-class _StockCheckCard extends StatelessWidget {
-  const _StockCheckCard({
+class _StockAnswer extends StatelessWidget {
+  const _StockAnswer({
     required this.check,
     required this.filter,
     required this.history,
@@ -656,77 +771,109 @@ class _StockCheckCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
     final hidden = check.hiddenBy(filter);
     final t = history;
     // 最近捨てた物なら一言（買いすぎないように。F-004）
     final discarded = t == null
         ? null
         : discards?.top.where((d) => d.name.trim().toLowerCase() == t.name.trim().toLowerCase()).firstOrNull;
-    return Card(
+    final inStock = check.inStock;
+    final colors = ShelfColors.of(context);
+    final foreground = inStock ? colors.onBand : scheme.onSurface;
+    final lines = [
+      check.amount,
+      check.nearestExpiry(DateTime.now()),
+      if (!inStock && t != null)
+        '${t.name}：${lastBoughtLabel(t)}'
+            '${discarded == null ? '' : '・この${discards!.days}日で${discarded.times}回捨てています'}',
+      if (hidden > 0) '「${filter!.label}」だけを表示しているので、ほかの場所の$hidden件は下に出ていません',
+    ].nonNulls;
+    final buttonShape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(8));
+    const buttonText = TextStyle(fontSize: 17, fontWeight: FontWeight.bold);
+    return Container(
       key: const ValueKey('stock-check'),
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      color: check.inStock ? scheme.primaryContainer : scheme.surfaceContainerHighest,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  check.inStock ? Icons.check_circle_outline : Icons.remove_shopping_cart_outlined,
-                  color: check.inStock ? scheme.primary : scheme.outline,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    check.label(DateTime.now()),
-                    style: text.titleSmall?.copyWith(fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ],
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
+      decoration: BoxDecoration(
+        color: inStock ? colors.band : scheme.surface,
+        border: Border(bottom: BorderSide(color: colors.edge, width: 5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            header: true,
+            liveRegion: true,
+            // 文字を大きくしている人でも、答えは途中で折らずに1行で見せる
+            child: FittedBox(
+              alignment: Alignment.centerLeft,
+              fit: BoxFit.scaleDown,
+              child: Text(
+                check.answer,
+                style: TextStyle(fontSize: 40, height: 1.25, fontWeight: FontWeight.w900, color: foreground),
+              ),
             ),
-            if (hidden > 0) ...[
-              const SizedBox(height: 4),
-              Text('「${filter!.label}」で絞り込み中のため、ほかの場所の $hidden件が見えていません', style: text.bodySmall),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(onPressed: onShowAll, child: const Text('すべての場所で見る')),
-              ),
-            ],
-            if (!check.inStock) ...[
-              if (t != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  '${t.name}：${lastBoughtLabel(t)}'
-                  '${discarded == null ? '' : '・この${discards!.days}日で${discarded.times}回捨てています'}',
-                  style: text.bodySmall,
-                ),
-              ],
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  if (t != null)
-                    FilledButton.icon(
-                      key: const ValueKey('stock-check-buy'),
-                      onPressed: onBuy == null ? null : () => onBuy!(t),
-                      icon: const Icon(Icons.add_shopping_cart),
-                      label: Text('買った（${formatQuantity(t.quantity)}${t.unit}）'),
-                    ),
-                  OutlinedButton(
-                    key: const ValueKey('stock-check-register'),
-                    onPressed: onRegister,
-                    child: Text(t == null ? '「${check.query.trim()}」を登録する' : '内容を変えて登録'),
-                  ),
-                ],
-              ),
-            ],
+          ),
+          for (final line in lines) ...[
+            const SizedBox(height: 4),
+            Text(line, style: TextStyle(fontSize: 18, height: 1.5, color: foreground)),
           ],
-        ),
+          if (hidden > 0) ...[
+            const SizedBox(height: 12),
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: foreground,
+                side: BorderSide(color: foreground, width: 1.5),
+                shape: buttonShape,
+                minimumSize: const Size(0, 48),
+                textStyle: buttonText,
+              ),
+              onPressed: onShowAll,
+              child: const Text('すべての場所で見る'),
+            ),
+          ],
+          if (!inStock) ...[
+            const SizedBox(height: 16),
+            if (t != null) ...[
+              FilledButton(
+                key: const ValueKey('stock-check-buy'),
+                style: FilledButton.styleFrom(
+                  shape: buttonShape,
+                  minimumSize: const Size(0, 52),
+                  textStyle: buttonText,
+                ),
+                onPressed: onBuy == null ? null : () => onBuy!(t),
+                child: Text('買った（${formatQuantity(t.quantity)}${t.unit}入れる）', textAlign: TextAlign.center),
+              ),
+              const SizedBox(height: 10),
+            ],
+            // 前に買ったことがなければ、ここから追加するのが次の1手なので塗りのボタンにする
+            if (t == null)
+              FilledButton(
+                key: const ValueKey('stock-check-register'),
+                style: FilledButton.styleFrom(
+                  shape: buttonShape,
+                  minimumSize: const Size(0, 52),
+                  textStyle: buttonText,
+                ),
+                onPressed: onRegister,
+                child: Text('「${check.query.trim()}」を追加する', textAlign: TextAlign.center),
+              )
+            else
+              OutlinedButton(
+                key: const ValueKey('stock-check-register'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: scheme.primary,
+                  side: BorderSide(color: scheme.primary, width: 1.5),
+                  shape: buttonShape,
+                  minimumSize: const Size(0, 52),
+                  textStyle: buttonText,
+                ),
+                onPressed: onRegister,
+                child: const Text('数や期限を変えて入れる', textAlign: TextAlign.center),
+              ),
+          ],
+        ],
       ),
     );
   }

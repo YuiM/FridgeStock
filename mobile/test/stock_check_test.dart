@@ -32,28 +32,35 @@ void main() {
     test('家になければ「家にありません」', () {
       final c = checkStock('卵', [item('1', '牛乳')]);
       expect(c.inStock, isFalse);
-      expect(c.label(today), '「卵」は家にありません');
+      expect(c.answer, '家にありません');
+      expect(c.amount, isNull);
+      expect(c.nearestExpiry(today), isNull);
     });
 
     test('1件なら名前・量・場所と期限', () {
       final c = checkStock('ぎゅうにゅう', [item('1', '牛乳', unit: '本', days: -2)]);
-      expect(c.label(today), '家にあります：牛乳 1本（冷蔵）・いちばん近い期限 2日超過');
+      expect(c.answer, '家にあります');
+      expect(c.amount, '牛乳 1本（冷蔵）');
+      expect(c.nearestExpiry(today), '期限は2日超過');
     });
 
     test('同じ名前・単位なら合計、期限の近い順（期限なしは後ろ）', () {
       final c = checkStock('卵', [item('1', '卵', quantity: 6), item('2', '卵', quantity: 4, days: 3)]);
       expect(c.matches.first.id, '2');
-      expect(c.label(today), '家にあります：卵 2件・計 10個・いちばん近い期限 あと3日');
+      expect(c.amount, '卵 2件・計 10個');
+      expect(c.nearestExpiry(today), 'いちばん近い期限はあと3日');
     });
 
     test('名前がそろわなければ合計を出さず、期限の近い物の名前を添える', () {
       final c = checkStock('ぎゅう', [item('1', '牛肉', unit: 'パック', days: 1), item('2', '牛乳', unit: '本', days: 5)]);
-      expect(c.label(today), '家にあります：2件・いちばん近い期限 明日まで（牛肉）');
+      expect(c.amount, '2件');
+      expect(c.nearestExpiry(today), 'いちばん近い期限は明日まで（牛肉）');
     });
 
     test('単位がそろわなければ合計を出さない', () {
       final c = checkStock('卵', [item('1', '卵', quantity: 6), item('2', '卵', quantity: 1, unit: 'パック')]);
-      expect(c.label(today), '家にあります：卵 2件');
+      expect(c.amount, '卵 2件');
+      expect(c.nearestExpiry(today), isNull);
     });
 
     test('絞り込んだ場所以外にある件数', () {

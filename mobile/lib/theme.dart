@@ -9,6 +9,8 @@ class ShelfColors extends ThemeExtension<ShelfColors> {
     required this.onExpired,
     required this.soon,
     required this.onSoon,
+    required this.band,
+    required this.onBand,
   });
 
   /// 棚の縁・区切りの線
@@ -22,12 +24,18 @@ class ShelfColors extends ThemeExtension<ShelfColors> {
   final Color soon;
   final Color onSoon;
 
+  /// ホームの下の帯と、検索の答え「家にあります」の面
+  final Color band;
+  final Color onBand;
+
   static const light = ShelfColors(
     edge: Color(0xFFB9CBD0),
     expired: Color(0xFFB3261E),
     onExpired: Color(0xFFFFFFFF),
     soon: Color(0xFF8A4B00),
     onSoon: Color(0xFFFFFFFF),
+    band: Color(0xFF00695C),
+    onBand: Color(0xFFFFFFFF),
   );
 
   static const dark = ShelfColors(
@@ -36,6 +44,8 @@ class ShelfColors extends ThemeExtension<ShelfColors> {
     onExpired: Color(0xFF5A0F0B),
     soon: Color(0xFFFFC680),
     onSoon: Color(0xFF4A2800),
+    band: Color(0xFF0A4740),
+    onBand: Color(0xFFE8F1EF),
   );
 
   static ShelfColors of(BuildContext context) {
@@ -44,12 +54,23 @@ class ShelfColors extends ThemeExtension<ShelfColors> {
   }
 
   @override
-  ShelfColors copyWith({Color? edge, Color? expired, Color? onExpired, Color? soon, Color? onSoon}) => ShelfColors(
+  ShelfColors copyWith({
+    Color? edge,
+    Color? expired,
+    Color? onExpired,
+    Color? soon,
+    Color? onSoon,
+    Color? band,
+    Color? onBand,
+  }) =>
+      ShelfColors(
         edge: edge ?? this.edge,
         expired: expired ?? this.expired,
         onExpired: onExpired ?? this.onExpired,
         soon: soon ?? this.soon,
         onSoon: onSoon ?? this.onSoon,
+        band: band ?? this.band,
+        onBand: onBand ?? this.onBand,
       );
 
   @override
@@ -61,6 +82,8 @@ class ShelfColors extends ThemeExtension<ShelfColors> {
           onExpired: Color.lerp(onExpired, other.onExpired, t)!,
           soon: Color.lerp(soon, other.soon, t)!,
           onSoon: Color.lerp(onSoon, other.onSoon, t)!,
+          band: Color.lerp(band, other.band, t)!,
+          onBand: Color.lerp(onBand, other.onBand, t)!,
         );
 }
 
