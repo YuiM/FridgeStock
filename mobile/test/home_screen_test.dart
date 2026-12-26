@@ -485,6 +485,14 @@ void main() {
       expect(backend.items, isEmpty);
       expect(tester.takeException(), isNull);
       expect(tester.getSize(find.byType(GoneTile)).height, height);
+      // 残した行でも、名前と案内を切らない
+      for (final text in [name, '使い切りました']) {
+        final shown = find.descendant(of: find.byType(GoneTile), matching: find.text(text)).last;
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(of: shown, matching: find.byType(RichText)),
+        );
+        expect(paragraph.didExceedMaxLines, isFalse, reason: text);
+      }
     });
 
     testWidgets('長い名前でも、使い切った行は同じ高さで残る', (tester) async {
@@ -542,6 +550,22 @@ void main() {
       expect(find.textContaining('（明日まで） ほか3品'), findsOneWidget);
       // カードが出ても、続けて押すチップはずれない
       expect(tester.getCenter(chip).dy, chipY);
+    });
+
+    testWidgets('絞り込み中に使い切っても、残した行があるあいだはカードの文が変わらない（F-035）', (tester) async {
+      await pumpApp(tester, setup: (b) {
+        for (final n in ['いか', 'えび', 'かに']) {
+          b.seed(n, expiry: inDays(1));
+        }
+      });
+      await tester.tap(find.widgetWithText(ChoiceChip, '冷蔵'));
+      await tester.pumpAndSettle();
+      const before = '早めに使う：いか（明日まで）・えび（明日まで） ほか1品';
+      expect(find.text(before), findsOneWidget);
+      await tester.tap(find.text('使った').first);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('gone-1')), findsOneWidget);
+      expect(find.text(before), findsOneWidget);
     });
 
     testWidgets('期限が近い物がない・検索中は出さない', (tester) async {

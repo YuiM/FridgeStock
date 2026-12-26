@@ -174,7 +174,7 @@ class _UseSoonSheet extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               '主な材料だけを見ています（調味料・米は除く）。使う前に、食べられる状態か確かめてください。',
-              style: text.bodySmall?.copyWith(color: scheme.outline),
+              style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
           const SizedBox(height: 12),

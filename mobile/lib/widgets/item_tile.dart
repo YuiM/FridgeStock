@@ -13,6 +13,8 @@ Color expiryColor(ExpiryStatus status, BuildContext context) => switch (status) 
 /// 文字がこの倍率より大きいときは、ボタンを名前の下に移す（F-039：名前・数量・期限を切らない）
 const stackedTextScale = 1.3;
 
+bool _isStacked(BuildContext context) => MediaQuery.textScalerOf(context).scale(16) / 16 > stackedTextScale;
+
 /// 一覧の1行。期限は棚の札（ExpiryShelf）が言うので、ここでは日数だけを添える
 class ItemTile extends StatelessWidget {
   const ItemTile({
@@ -91,7 +93,7 @@ class _RowBody extends StatelessWidget {
         onPressed: onConsume,
       ),
     ];
-    final stacked = MediaQuery.textScalerOf(context).scale(16) / 16 > stackedTextScale;
+    final stacked = _isStacked(context);
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: 16, vertical: stacked ? 14 : 8),
       child: stacked
@@ -159,6 +161,8 @@ class GoneTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // 文字が大きいときは印を省き、名前に元の行と同じ幅を使う。ボタンの分の高さが空くので、名前も案内も切らずに入る
+    final stacked = _isStacked(context);
     return ColoredBox(
       color: scheme.surface,
       child: Stack(
@@ -176,8 +180,10 @@ class GoneTile extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
                 children: [
-                  Icon(Icons.check, color: scheme.onSurfaceVariant),
-                  const SizedBox(width: 12),
+                  if (!stacked) ...[
+                    Icon(Icons.check, color: scheme.onSurfaceVariant),
+                    const SizedBox(width: 12),
+                  ],
                   Expanded(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -185,8 +191,6 @@ class GoneTile extends StatelessWidget {
                       children: [
                         Text(
                           item.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 18,
                             height: 1.35,
@@ -196,7 +200,7 @@ class GoneTile extends StatelessWidget {
                         ),
                         Text(
                           message,
-                          maxLines: 1,
+                          maxLines: stacked ? 2 : 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 14, height: 1.5, color: scheme.onSurfaceVariant),
                         ),
