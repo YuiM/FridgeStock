@@ -10,6 +10,7 @@
 #   ./install.sh                                   # 初回・更新（backend を release ビルドして入れ替え）
 #   FRIDGESTOCK_ORIGIN=https://<mac>.<tailnet>.ts.net ./install.sh
 #                                                  # Tailscale のアドレスが決まったら本番設定（CORS を限定）で
+#   ./install.sh --build-only / --swap-only        # ビルドだけ／入れ替えだけ（auto-update.sh が使う）
 # 何度実行してもよい。DB とバックアップは消さない。
 set -euo pipefail
 
@@ -21,22 +22,31 @@ PORT="${FRIDGESTOCK_PORT:-8090}"
 ORIGIN="${FRIDGESTOCK_ORIGIN:-}"
 UID_NUM="$(id -u)"
 
+STEP="${1:-all}"
+case "$STEP" in all|--build-only|--swap-only) ;; *) echo "使い方: $0 [--build-only|--swap-only]" >&2; exit 2 ;; esac
+
+if [ "$STEP" != --swap-only ]; then
+  echo "==> backend を release ビルド"
+  (cd "$REPO/backend" && PATH=/opt/homebrew/opt/rustup/bin:$PATH cargo build --release --quiet)
+  if [ -n "$ORIGIN" ]; then
+    # ブラウザ版（iPhone などは Safari で開いて「ホーム画面に追加」）を同じアドレスで配る
+    echo "==> ブラウザ版をビルド（接続先 $ORIGIN）"
+    (cd "$REPO/mobile" && flutter build web --release --dart-define=API_BASE_URL="$ORIGIN" >/dev/null)
+  fi
+fi
+[ "$STEP" != --build-only ] || exit 0
+
 mkdir -p "$HOME_DIR/bin" "$HOME_DIR/backups" "$LOG_DIR" "$AGENTS"
 
-echo "==> backend を release ビルド"
-(cd "$REPO/backend" && PATH=/opt/homebrew/opt/rustup/bin:$PATH cargo build --release --quiet)
 # 開発でビルドし直しても家族用は変わらないよう、バイナリをコピーして使う
 install -m 755 "$REPO/backend/target/release/fridgestock-backend" "$HOME_DIR/bin/fridgestock-backend"
 install -m 755 "$REPO/deploy/home-mac/backup.sh" "$HOME_DIR/bin/backup.sh"
 
 STATIC_XML=""
 if [ -n "$ORIGIN" ]; then
-  # ブラウザ版（iPhone などは Safari で開いて「ホーム画面に追加」）を同じアドレスで配る
-  echo "==> ブラウザ版をビルド（接続先 $ORIGIN）"
-  (cd "$REPO/mobile" && flutter build web --release --dart-define=API_BASE_URL="$ORIGIN" >/dev/null)
-  rm -rf "$HOME_DIR/web.new"
+  rm -rf "${HOME_DIR:?}/web.new"
   cp -R "$REPO/mobile/build/web" "$HOME_DIR/web.new"
-  rm -rf "$HOME_DIR/web" && mv "$HOME_DIR/web.new" "$HOME_DIR/web"
+  rm -rf "${HOME_DIR:?}/web" && mv "$HOME_DIR/web.new" "$HOME_DIR/web"
   STATIC_XML="<key>STATIC_DIR</key><string>$HOME_DIR/web</string>"
 fi
 
@@ -101,6 +111,13 @@ echo "==> 起動を確認"
 for _ in $(seq 1 20); do
   if curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
     echo "OK: http://127.0.0.1:$PORT （ログ: $LOG_DIR/server.log）"
+    if [ "$STEP" = all ]; then
+      # 手で入れ直したので、自動の反映が残した「途中」「失敗」の印を消す（残すと、次の自動の反映が古い版へ戻してしまう）
+      rm -f "$HOME_DIR/updating" "$HOME_DIR/failed-sha"
+      # 手で入れたときも、入っている版を auto-update.sh に伝える（コミットしていない変更があれば「不明」にする）
+      if [ -z "$(git -C "$REPO" status --porcelain)" ]; then git -C "$REPO" rev-parse HEAD > "$HOME_DIR/deployed-sha"
+      else rm -f "$HOME_DIR/deployed-sha"; fi
+    fi
     exit 0
   fi
   sleep 0.5

@@ -26,6 +26,19 @@ backend を release ビルドしてコピーし、launchd に登録します（�
 - 状態: `curl http://127.0.0.1:8090/health`、`launchctl print gui/$(id -u)/com.fridgestock.server | grep state`
 - すぐバックアップ: `launchctl kickstart gui/$(id -u)/com.fridgestock.backup`
 
+### 2回目からの更新（自動）
+
+`./auto-update.sh` が、main の最新を家族用サーバーに入れます。毎日の改善で、マージのあとに流します。
+
+- 順番: main の最新を専用の写し（`~/Library/Caches/FridgeStock/deploy-src`）に取り出してビルド → DB の控え → 入れ替え → 動きの確認 → だめなら前の版（`previous/`）に戻す
+- 写しでビルドするので、このフォルダの途中の変更やブランチは家族に届かない。ビルドに失敗しても、動いているサーバーには触らない
+- 反映しないとき: DB の形を変える変更（`backend/migrations`）がある・main の CI が合格していない・前に失敗した中身のまま
+- いま入っている版は `deployed-sha`、ログは `~/Library/Logs/FridgeStock/auto-update.log`
+- **DB は戻さない**（その間に家族が入れた在庫が消えるため）。DB を戻すときは、`backups/` から人が行う
+- 入れ替えの途中で強制終了したときは `updating` が残り、次に流したときに、まず前の版へ戻す
+- `install.sh` を手で使ったときも、版は自動で記録され、`updating`・`failed-sha` の印は消える（コミットしていない変更があると「不明」になり、自動の反映は止まる）
+- テスト: `./test-auto-update.sh`（仮のフォルダで動き、本物の家族用サーバーには触れない）
+
 ## 2. Mac を眠らせない
 
 この Mac が眠っている・ふたが閉じている・ネットから外れている間は、家族は使えません。
