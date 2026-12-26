@@ -26,6 +26,17 @@ backend を release ビルドしてコピーし、launchd に登録します（�
 - 状態: `curl http://127.0.0.1:8090/health`、`launchctl print gui/$(id -u)/com.fridgestock.server | grep state`
 - すぐバックアップ: `launchctl kickstart gui/$(id -u)/com.fridgestock.backup`
 
+### 2回目からの更新（自動）
+
+`./auto-update.sh` が、main の最新を家族用サーバーに入れます。毎日の改善で、マージのあとに流します。
+
+- 順番: 反映してよい状態か確かめる → DB の控え → `install.sh` → 動きの確認 → だめなら前の版（`previous/`）に戻す
+- 反映しないとき: DB の形を変える変更（`backend/migrations`）がある・main の CI が合格していない・作業フォルダに途中の変更がある・前に失敗した版
+- いま入っている版は `deployed-sha`、ログは `~/Library/Logs/FridgeStock/auto-update.log`
+- **DB は戻さない**（その間に家族が入れた在庫が消えるため）。DB を戻すときは、`backups/` から人が行う
+- `install.sh` を手で使ったときは、`git rev-parse HEAD > ~/Library/Application\ Support/FridgeStock/deployed-sha` で版を書き直す
+- テスト: `./test-auto-update.sh`（仮のフォルダで動き、本物の家族用サーバーには触れない）
+
 ## 2. Mac を眠らせない
 
 この Mac が眠っている・ふたが閉じている・ネットから外れている間は、家族は使えません。

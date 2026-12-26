@@ -39,7 +39,7 @@
 
 ### 家族用サーバー（実際に家族が使っている）
 - `deploy/home-mac/`（手順は同フォルダの README）。launchd で常駐、`127.0.0.1:8090`、DB は `~/Library/Application Support/FridgeStock/fridgestock.db`、Tailscale 経由で家族の端末から使う
-- 開発・テストでは使わない（開発は 8080 の開発用 backend）。家族用の DB を直接いじったり、勝手に止めたり入れ替えたりしない。更新はユーザーに頼まれたときに `install.sh` で
+- 開発・テストでは使わない（開発は 8080 の開発用 backend）。家族用の DB を直接いじったり、勝手に止めたり入れ替えたりしない。更新は、毎日の改善でマージしたあとに `deploy/home-mac/auto-update.sh` で自動で行う（2026-12-26 ユーザー決定。控え・確認・失敗したら前の版に戻す、まで行う。DB の形を変える変更は反映せずに止まり、ユーザーが決める）。無人の回で `install.sh` を直接使わない
 
 ### 開発 DB・backend
 - backend はターミナルタブで動いていることが多い。ユーザーが動かしているものを勝手に止めない（止める・再起動するなら理由を言う）
@@ -48,10 +48,10 @@
 
 ## 毎日の改善
 
-- 4アプリ共通のやり方で回す：`/Users/yuichiromori/GitApp/CLAUDE.md` と共通スキル `daily-improve`（`/Users/yuichiromori/GitApp/.claude/skills/daily-improve/`）。定期実行 `gitapp-daily-improve` が毎日1回まわす（土曜は週の振り返りとスキルの改善。日程は共通 CLAUDE.md）
+- 4アプリ共通のやり方で回す：`/Users/yuichiromori/GitApp/CLAUDE.md` と共通スキル `daily-improve`（`/Users/yuichiromori/GitApp/.claude/skills/daily-improve/`）。定期実行 `gitapp-daily-improve` が毎日まわす（土曜は週の振り返りとスキルの改善。日程は共通 CLAUDE.md）
 - 次にやることは `docs/backlog.md`、ペルソナ（家族）は `docs/personas.md`
 - テストは、開発 backend（8080）と Web 版（`flutter build web` → 5180）を iPhone シミュレーターの Safari で開いて行う（家族は iPhone のブラウザ版を使っているため、ここがいちばん大事）。Flutter アプリは `fridgestock-app-verify`
-- 無人の回でシミュレーターが起動していない・操作できないときは、内蔵ブラウザ（375px）で同じ通しを行い、シミュレーターは「未検証」と書く。サーバーの起動（`preview_start` が断られたとき）・2台目の端末・日本語の文字切れの確かめ方は `fridgestock-app-verify` の「Web」
-- **家族用サーバー（8090）には書き込まない・止めない**。マージしても家族用サーバーは変わらない。反映（`deploy/home-mac/install.sh`）はユーザーが頼んだときだけ。家族に届けたい変更がたまったら、レポートの「要判断」に書く
-- **PR を作るとき、同じ PR の中で `docs/backlog.md` の「家族に未反映」にその PR の ID（バックログの ID）を足す**（アプリ・backend を変えた PR だけ。README・docs だけの PR は不要）。反映したら、その時点の main の SHA と一緒に「反映済み」に移す（2026-12-18：PR #18 を足し忘れ、未反映が「なし」のままだった）
+- iPhone のシミュレーターでの確認は、無人の回も毎回行う（共通スキルの「3a」）。操作できないときは内蔵ブラウザ（375px）の結果で進め、「シミュレーター未検証」と理由を書く。サーバーの起動（`preview_start` が断られたとき）・2台目の端末・日本語の文字切れの確かめ方は `fridgestock-app-verify` の「Web」
+- **家族用サーバー（8090）には、テストで書き込まない・止めない**。反映は `daily/`・`weekly/` の PR をマージし、main の CI が合格したあとに、手元の main を最新にして `deploy/home-mac/auto-update.sh` を1回だけ流す（共通スキルの「4b」）
+- 家族に入っている版は `~/Library/Application Support/FridgeStock/deployed-sha`（コミットの SHA）。自動で反映できなかったものだけを、`docs/backlog.md` の「家族に未反映」に理由と一緒に書く
 - ユーザーが「Go」と言ったら、`daily-improve` を FridgeStock で1周回す

@@ -94,7 +94,7 @@ FridgeStock/
 家族のスマホからは、家の Mac で常駐させた backend（`127.0.0.1` だけで待ち受け）に、Tailscale の専用ネットワーク経由（https）でつなぎます。一般公開はしていません。DB は毎日バックアップします。手順は [deploy/home-mac/README.md](deploy/home-mac/README.md) を見てください。
 
 - 開発用の backend（8080、`backend/fridgestock.db`）とは別のサーバー・別の DB です
-- main にマージしても家族用サーバーは自動では変わりません。反映は `deploy/home-mac/install.sh` で、頼まれたときだけ行います
+- 家族用サーバーへの反映は `deploy/home-mac/auto-update.sh`（控えを取り、入れ替えて確かめ、だめなら前の版に戻す）で、毎日の改善のマージのあとに行います。DB の形を変える変更は自動では反映しません
 
 ## 動かし方（開発）
 
