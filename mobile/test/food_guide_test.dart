@@ -31,6 +31,52 @@ void main() {
       expect(FoodGuide.lookup('塩鮭')!.name, '鮭');
     });
 
+    test('物の種類は最後の語で決める（「いちごジャム」をいちご＝3日にしない）', () {
+      const cases = {
+        'いちごジャム': 'ジャム',
+        'みかんゼリー': 'ゼリー',
+        'コーヒーゼリー': 'ゼリー',
+        'カレーパン': '食パン',
+        'メロンパン': '食パン',
+        'バターロール': 'バターロール',
+        'チーズケーキ': 'チーズケーキ',
+        'トマト缶': 'トマト缶',
+        'ミルクティー': 'ミルクティー',
+        'とんかつソース': 'ソース',
+        '唐揚げ用鶏肉': '鶏肉',
+        // 後ろの「味」では決めない
+        'ポテトチップス コンソメ': 'ポテトチップス',
+        'ポテトチップスうすしお': 'ポテトチップス',
+        'カップ麺 しょうゆ': 'カップ麺',
+        // 後ろに量が付いて最後の語で決まらないときは、含まれるいちばん長い語
+        '牛乳 1L': '牛乳',
+      };
+      for (final MapEntry(key: n, value: want) in cases.entries) {
+        expect(FoodGuide.lookup(n)?.name, want, reason: n);
+      }
+    });
+
+    test('買い物でよくある物に目安が出る', () {
+      for (final n in [
+        '低脂肪乳', 'ポカリ', '牛切り落とし', 'アスパラ', 'カット野菜', '唐揚げ', '寿司', 'サンドイッチ',
+        'カップ麺', 'ケーキ', '焼肉のたれ', 'おせち', '伊達巻', '栗きんとん', '鏡餅',
+      ]) {
+        expect(FoodGuide.lookup(n), isNotNull, reason: n);
+      }
+    });
+
+    test('estimate：「冷凍〜」は冷凍庫の目安にする。食材としては元のまま', () {
+      for (final n in ['冷凍えび', '冷凍唐揚げ', 'れいとうコロッケ', '冷凍ピザ', '冷凍の何か']) {
+        final g = FoodGuide.estimate(n)!;
+        expect(g.location, StorageLocation.freezer, reason: n);
+        expect(g.days, 30, reason: n);
+      }
+      expect(FoodGuide.estimate('冷凍うどん')!.name, '冷凍うどん');
+      expect(FoodGuide.estimate('えび')!.location, StorageLocation.fridge);
+      expect(FoodGuide.estimate('謎の食材'), isNull);
+      expect(FoodGuide.lookup('冷凍えび')!.name, 'えび');
+    });
+
     test('1文字の語は完全一致だけ（「水ようかん」を水にしない）', () {
       expect(FoodGuide.lookup('水')!.category, 'drink');
       expect(FoodGuide.lookup('水ようかん'), isNull);

@@ -789,7 +789,7 @@ class _Guess {
         days: t.expiryDays,
       );
     }
-    final g = FoodGuide.lookup(name);
+    final g = FoodGuide.estimate(name);
     if (g == null) return null;
     return _Guess(
       key: 'guide:${g.name}',
