@@ -6,13 +6,14 @@ import 'package:material_ui/material_ui.dart';
 /// 何分も後に下の方を押して前の操作を取り消してしまわないように消す（F-022）。
 const snackDuration = Duration(seconds: 6);
 
-/// お知らせが時間で消えたあと、同じ場所へのタップを受け流す時間（F-047）
-const snackGuardDuration = Duration(seconds: 1);
+/// お知らせが消え始めてから、同じ場所へのタップを受け流す時間（F-047）。
+/// 消える動き（250ms）の途中で「取り消す」が先に縮んでなくなるので、消え始めから数え、消えたあとも1秒は受け流す
+const snackGuardDuration = Duration(milliseconds: 1250);
 
-/// 「取り消す」付きのお知らせが時間で消えたときに、その高さを知らせる
-final _snackExpired = _SnackExpired();
+/// 「取り消す」付きのお知らせが消え始めたときに、その高さを知らせる
+final _snackLeaving = _SnackLeaving();
 
-class _SnackExpired extends ChangeNotifier {
+class _SnackLeaving extends ChangeNotifier {
   double height = 0;
 
   void fire(double h) {
@@ -27,8 +28,9 @@ class _SnackExpired extends ChangeNotifier {
 /// `action != null`）ので、`persist: false` と表示時間を必ず付ける。
 void showAppSnack(BuildContext context, String message, {SnackBarAction? action}) {
   BuildContext? inside;
-  var height = 0.0;
-  final controller = (ScaffoldMessenger.of(context)..hideCurrentSnackBar()).showSnackBar(SnackBar(
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
     content: Builder(builder: (c) {
       inside = c;
       return Text(message);
@@ -39,17 +41,23 @@ void showAppSnack(BuildContext context, String message, {SnackBarAction? action}
     // 出そろったところで高さを測る（文の長さや文字の大きさで変わるため）
     onVisible: () {
       final c = inside;
-      if (c == null || !c.mounted) return;
-      height = c.findAncestorStateOfType<State<SnackBar>>()?.context.size?.height ?? 0;
+      if (action == null || c == null || !c.mounted) return;
+      final snack = c.findAncestorStateOfType<State<SnackBar>>();
+      final height = snack?.context.size?.height ?? 0;
+      final animation = snack?.widget.animation;
+      if (animation == null || height == 0) return;
+      late final AnimationStatusListener onStatus;
+      onStatus = (status) {
+        if (status != AnimationStatus.reverse && status != AnimationStatus.dismissed) return;
+        animation.removeStatusListener(onStatus);
+        _snackLeaving.fire(height);
+      };
+      animation.addStatusListener(onStatus);
     },
   ));
-  if (action == null) return;
-  controller.closed.then((reason) {
-    if (reason == SnackBarClosedReason.timeout && height > 0) _snackExpired.fire(height);
-  });
 }
 
-/// 「取り消す」が時間で消えた直後だけ、それがあった場所（[child] の下の端）のタップを受け流す（F-047）。
+/// 「取り消す」が消えるあいだと消えた直後だけ、それがあった場所（[child] の下の端）のタップを受け流す（F-047）。
 /// 消えるのと同時に「取り消す」を押すと、その下の行の「使った」などを押してしまうため
 class SnackTapGuard extends StatefulWidget {
   const SnackTapGuard({super.key, required this.child});
@@ -67,18 +75,18 @@ class _SnackTapGuardState extends State<SnackTapGuard> {
   @override
   void initState() {
     super.initState();
-    _snackExpired.addListener(_onExpired);
+    _snackLeaving.addListener(_onLeaving);
   }
 
   @override
   void dispose() {
-    _snackExpired.removeListener(_onExpired);
+    _snackLeaving.removeListener(_onLeaving);
     _timer?.cancel();
     super.dispose();
   }
 
-  void _onExpired() {
-    setState(() => _height = _snackExpired.height);
+  void _onLeaving() {
+    setState(() => _height = _snackLeaving.height);
     _timer?.cancel();
     _timer = Timer(snackGuardDuration, () => setState(() => _height = 0));
   }

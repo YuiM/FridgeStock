@@ -399,7 +399,7 @@ class _HomeScreenState extends State<HomeScreen> {
     };
     return RefreshIndicator(
       // 引っぱって更新：在庫と一緒に、家族の「よく買う物」も読み直す
-      onRefresh: () => Future.wait([store.refresh(), widget.quickAdd?.refresh() ?? Future.value()]),
+      onRefresh: () => Future.wait([store.refresh(keepOnFailure: true), widget.quickAdd?.refresh() ?? Future.value()]),
       child: CustomScrollView(
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
@@ -425,7 +425,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 today: DateTime.now(),
               ),
             ),
-          if (store.loading && store.items.isEmpty && !_searching)
+          if (store.loading && store.items.isEmpty && store.stockCheck == null)
             const SliverToBoxAdapter(child: LinearProgressIndicator()),
           // 捨てた物は一覧の下に置く（初めて捨てたときに出ても、行がずれない。F-035）。食材がなければ上に出す
           if (_rows().isEmpty && !_searching) ?discards,
@@ -472,11 +472,21 @@ class _HomeScreenState extends State<HomeScreen> {
               onRegister: () => _openForm(null, check.query),
             ),
           );
+    // 読み直せなかったときは、一覧と答えを残したまま、いつの内容かを答えのすぐ下で知らせる
+    final stale = store.stale
+        ? SliverToBoxAdapter(
+            child: _StaleNote(
+              loadedAt: store.loadedAt!,
+              onRetry: store.loading ? null : () => store.refresh(keepOnFailure: true),
+            ),
+          )
+        : null;
     final rows = _rows();
     if (!store.loading && rows.isEmpty) {
-      if (header != null) return [header];
+      if (header != null) return [header, ?stale];
       final filtered = store.locationFilter != null;
       return [
+        ?stale,
         SliverFillRemaining(
           hasScrollBody: false,
           child: _Message(
@@ -493,6 +503,7 @@ class _HomeScreenState extends State<HomeScreen> {
         : rows.map((r) => ExpiryShelf.of(r.item, today)).where((s) => s.useSoon).lastOrNull;
     return [
       ?header,
+      ?stale,
       for (final shelf in ExpiryShelf.values)
         ..._buildShelf(shelf, [for (final r in rows) if (ExpiryShelf.of(r.item, today) == shelf) r], today, hintShelf),
     ];
@@ -636,6 +647,46 @@ class _Message extends StatelessWidget {
             if (action != null) ...[const SizedBox(height: 16), action!],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 読み直せなかったときの知らせ。古い内容を最新のように見せない
+class _StaleNote extends StatelessWidget {
+  const _StaleNote({required this.loadedAt, required this.onRetry});
+
+  final DateTime loadedAt;
+
+  /// null なら押せない（読み直しの途中）
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final sameDay = now.year == loadedAt.year && now.month == loadedAt.month && now.day == loadedAt.day;
+    final time = '${sameDay ? '' : '${loadedAt.month}/${loadedAt.day} '}'
+        '${loadedAt.hour}:${loadedAt.minute.toString().padLeft(2, '0')}';
+    return Padding(
+      key: const ValueKey('stale-note'),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      child: Wrap(
+        spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              '$timeの時点の内容です。最新ではないかもしれません',
+              style: TextStyle(fontSize: 14, height: 1.5, color: Theme.of(context).colorScheme.onSurface),
+            ),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(minimumSize: const Size(48, 48), padding: EdgeInsets.zero),
+            onPressed: onRetry,
+            child: Text(onRetry == null ? '読み込み中' : '再読み込み'),
+          ),
+        ],
       ),
     );
   }

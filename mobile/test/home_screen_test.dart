@@ -27,6 +27,9 @@ class FakeBackend {
   /// これだけ在庫を作ったら落ちる（まとめて追加の途中の失敗を真似る）。null なら落ちない
   int? downAfterCreates;
 
+  /// true なら「使った」が届いた直後に落ちる
+  bool downAfterConsume = false;
+
   /// 返事が届くまでの時間（弱い電波を真似る）
   Duration delay = Duration.zero;
 
@@ -108,6 +111,7 @@ class FakeBackend {
           final item = items.firstWhere((i) => i['id'] == consume.group(1));
           final amount = (jsonDecode(req.body)['amount'] as num).toDouble();
           item['quantity'] = (item['quantity'] as num) - amount;
+          if (downAfterConsume) down = true;
           if ((item['quantity'] as num) <= 0) {
             items.remove(item);
             return http.Response('', 204);
@@ -1273,19 +1277,111 @@ void main() {
       final undo = tester.getCenter(find.text('取り消す'));
       num total() => backend.items.fold<num>(0, (sum, i) => sum + (i['quantity'] as num));
       expect(total(), 99);
-      // 消える時間まで待ち、消えた直後に同じ場所を押す
-      for (var i = 0; i < 100 && find.text('取り消す').evaluate().isNotEmpty; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
+      // 消え始めるまで待ち、消える動きの途中と、消えたあとに同じ場所を押す
+      final guard = find.byKey(const ValueKey('snack-guard'));
+      for (var i = 0; i < 1000 && guard.evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 10));
       }
-      await tester.pump();
-      expect(find.byKey(const ValueKey('snack-guard')), findsOneWidget);
+      expect(guard, findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('取り消す'), findsOneWidget); // まだ消える動きの途中
       await tester.tapAt(undo);
+      for (var i = 0; i < 9; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tapAt(undo);
+      }
+      expect(find.text('取り消す'), findsNothing);
+      // 少したてば、ふつうに押せる
+      await tester.pump(snackGuardDuration);
+      expect(guard, findsNothing);
       await tester.pumpAndSettle();
       expect(find.text('食材を編集'), findsNothing);
       expect(total(), 99);
-      // 少したてば、ふつうに押せる
-      await tester.pump(snackGuardDuration);
-      expect(find.byKey(const ValueKey('snack-guard')), findsNothing);
+    });
+
+    testWidgets('圏外で検索しても、読み込んである在庫で答え続け、いつの内容かを知らせる。つながれば消える', (tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('牛乳'));
+      backend.down = true;
+      await search(tester, '牛乳');
+      expect(find.text('家にあります'), findsOneWidget);
+      expect(find.byType(ItemTile), findsOneWidget);
+      expect(find.textContaining('最新ではないかもしれません'), findsOneWidget);
+      await search(tester, '卵');
+      expect(find.text('家にありません'), findsOneWidget);
+      expect(find.byKey(const ValueKey('stale-note')), findsOneWidget);
+
+      // つながらないまま押しても、答えは残る
+      await tester.tap(find.text('再読み込み'));
+      await tester.pumpAndSettle();
+      expect(find.text('家にありません'), findsOneWidget);
+      expect(find.byKey(const ValueKey('stale-note')), findsOneWidget);
+
+      backend.down = false;
+      backend.seed('卵');
+      await tester.tap(find.text('再読み込み'));
+      await tester.pumpAndSettle();
+      expect(find.text('家にあります'), findsOneWidget);
+      expect(find.byKey(const ValueKey('stale-note')), findsNothing);
+    });
+
+    testWidgets('中身が同じでも、次の自動の読み直しがつながれば知らせを消す', (tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('牛乳'));
+      backend.down = true;
+      await search(tester, '牛乳');
+      expect(find.byKey(const ValueKey('stale-note')), findsOneWidget);
+      backend.down = false;
+      await tester.pump(familySyncInterval);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('stale-note')), findsNothing);
+    });
+
+    testWidgets('一度も読み込めていないときと、在庫を変えたあとに読めないときは、今までどおりエラーを出す', (tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) {
+        b.seed('牛乳', quantity: 3);
+        b.down = true;
+      });
+      await search(tester, '牛乳');
+      expect(find.text('サーバーにつながりません'), findsOneWidget);
+      expect(find.text('家にありません'), findsNothing);
+
+      backend.down = false;
+      await tester.tap(find.text('再読み込み'));
+      await tester.pumpAndSettle();
+      expect(find.text('家にあります'), findsOneWidget);
+      // 「使った」は届いたのに読み直せないとき、変える前の数量を出さない（二重に押さないように）
+      backend.downAfterConsume = true;
+      await tester.tap(findConsume());
+      await tester.pumpAndSettle();
+      expect(find.byType(ItemTile), findsNothing);
+      await search(tester, 'ぎゅうにゅう');
+      expect(find.byType(ItemTile), findsNothing);
+      expect(find.text('サーバーにつながりません'), findsOneWidget);
+    });
+
+    testWidgets('検索したときに家族から外れていたら（401）、一覧を残さず最初の画面に戻る', (tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('牛乳'));
+      backend.tokens.clear();
+      await search(tester, '牛乳');
+      expect(find.text('家にあります'), findsNothing);
+      expect(find.text('家族を作る'), findsWidgets);
+    });
+
+    testWidgets('最初の読み込みが終わる前に検索しても、読み込み中と分かる', (tester) async {
+      final backend = FakeBackend()
+        ..seed('牛乳')
+        ..tokens.add('existing')
+        ..delay = const Duration(seconds: 3);
+      final api = ApiClient(baseUrl: 'http://test', client: backend.client)..token = 'existing';
+      final session = SessionStore(api, MemoryTokenStorage('existing'));
+      await tester.pumpWidget(MaterialApp(home: HomeScreen(store: InventoryStore(api), session: session)));
+      await tester.enterText(find.byKey(const ValueKey('home-search')), '牛乳');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.text('家にあります'), findsOneWidget);
     });
 
     testWidgets('幅360px・文字2倍・暗い画面でも、検索の答えと下の帯がはみ出さない', (tester) async {

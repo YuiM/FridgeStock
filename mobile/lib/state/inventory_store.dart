@@ -5,6 +5,9 @@ import '../models/food_guide.dart';
 import '../models/item.dart';
 import 'stock_check.dart';
 
+/// 最後に読めてからこの時間がたったら、読み直すまで「最新ではないかもしれない」と知らせる（ふだんは30秒ごとに読んでいる）
+const staleAfter = Duration(minutes: 1);
+
 /// 在庫一覧の状態。画面はこれを ListenableBuilder で購読する。
 class InventoryStore extends ChangeNotifier {
   InventoryStore(this.api, {this.onUnauthorized});
@@ -32,6 +35,13 @@ class InventoryStore extends ChangeNotifier {
 
   /// 検索中の「家にある？」の答え（F-030②）。場所の絞り込みに関係なく家族の在庫すべてから。検索していなければ null
   StockCheck? stockCheck;
+
+  /// 最後に在庫を読めた時刻
+  DateTime? loadedAt;
+
+  /// 出している一覧・答えが、最新ではないかもしれない（検索・絞り込みのあとの読み直しに失敗した）。
+  /// 圏外の店でも「家にある？」に答えられるように一覧は残し、画面で [loadedAt] の時点の内容だと知らせる
+  bool stale = false;
 
   int _requestId = 0;
 
@@ -82,8 +92,10 @@ class InventoryStore extends ChangeNotifier {
       for (final i in all) i.signature,
       '${s.total}/${s.expired}/${s.expiringSoon}',
     ].join('\n');
-    final changed = signature != _loadedSignature || error != null;
+    final changed = signature != _loadedSignature || error != null || stale;
     _loadedSignature = signature;
+    loadedAt = DateTime.now();
+    stale = false;
     this.all = all;
     _filter();
     summary = s;
@@ -102,8 +114,14 @@ class InventoryStore extends ChangeNotifier {
     stockCheck = q.trim().isEmpty ? null : checkStock(q, all);
   }
 
-  Future<void> refresh() async {
+  /// 在庫を読み直す。[keepOnFailure] なら、読めなくても前に読んだ一覧を [stale] にして残す
+  /// （在庫を変えたあとの読み直しでは使わない。変える前の数量のまま出て、二重に押されるため）
+  Future<void> refresh({bool keepOnFailure = false}) async {
     final requestId = ++_requestId;
+    // すでにエラーを出しているときは、一覧が古い（変える前の）かもしれないので残さない
+    final keep = keepOnFailure && _canKeep;
+    // しばらく読めていないなら、返事を待つあいだも最新のように見せない
+    if (keep && DateTime.now().difference(loadedAt!) > staleAfter) stale = true;
     loading = true;
     error = null;
     notifyListeners();
@@ -126,7 +144,11 @@ class InventoryStore extends ChangeNotifier {
     } on ApiException catch (e) {
       if (requestId != _requestId) return;
       if (e.isUnauthorized) onUnauthorized?.call();
-      error = e.message;
+      if (keep && !e.isUnauthorized) {
+        stale = true;
+      } else {
+        error = e.message;
+      }
     } finally {
       if (requestId == _requestId) {
         loading = false;
@@ -146,21 +168,27 @@ class InventoryStore extends ChangeNotifier {
     error = null;
     loading = false;
     _loadedSignature = null;
+    loadedAt = null;
+    stale = false;
     locationFilter = null;
     query = '';
   }
 
   Future<void> setLocationFilter(StorageLocation? location) {
     locationFilter = location;
-    return refresh();
+    if (_canKeep) _filter();
+    return refresh(keepOnFailure: true);
   }
 
   Future<void> setQuery(String q) {
     query = q;
     // 店内の弱い電波でも待たせないように、読み込んである在庫で先に答え、そのあと読み直す（F-045）
-    if (_loadedSignature != null) _filter();
-    return refresh();
+    if (_canKeep) _filter();
+    return refresh(keepOnFailure: true);
   }
+
+  /// 前に読んだ一覧を、そのまま出してよいか
+  bool get _canKeep => loadedAt != null && error == null;
 
   Future<Item> add(ItemInput input) async {
     final item = await api.createItem(input);
