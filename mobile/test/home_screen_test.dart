@@ -30,6 +30,9 @@ class FakeBackend {
   /// true なら「使った」が届いた直後に落ちる
   bool downAfterConsume = false;
 
+  /// 「使った」が届いたあとの返事が、これだけ遅くなる
+  Duration? delayAfterConsume;
+
   /// 返事が届くまでの時間（弱い電波を真似る）
   Duration delay = Duration.zero;
 
@@ -112,6 +115,7 @@ class FakeBackend {
           final amount = (jsonDecode(req.body)['amount'] as num).toDouble();
           item['quantity'] = (item['quantity'] as num) - amount;
           if (downAfterConsume) down = true;
+          delay = delayAfterConsume ?? delay;
           if ((item['quantity'] as num) <= 0) {
             items.remove(item);
             return http.Response('', 204);
@@ -1357,6 +1361,79 @@ void main() {
       expect(find.byType(ItemTile), findsNothing);
       expect(find.text('サーバーにつながりません'), findsOneWidget);
     });
+
+    testWidgets('エラーのあとに検索を変えたら、返事を待つあいだに前の検索の答えを出さない', (tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('卵', quantity: 3));
+      await search(tester, '卵');
+      backend.downAfterConsume = true;
+      await tester.tap(findConsume());
+      await tester.pumpAndSettle();
+      expect(find.text('サーバーにつながりません'), findsOneWidget);
+
+      backend
+        ..down = false
+        ..downAfterConsume = false
+        ..delay = const Duration(seconds: 3);
+      await tester.enterText(find.byKey(const ValueKey('home-search')), 'とうふ');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(seconds: 1));
+      // 返事を待っている途中
+      expect(find.byKey(const ValueKey('stock-check')), findsNothing);
+      expect(find.byType(ItemTile), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.text('家にありません'), findsOneWidget);
+    });
+
+    for (final (how, act) in <(String, Future<void> Function(WidgetTester))>[
+      ('検索', (t) => t.enterText(find.byKey(const ValueKey('home-search')), 'ぎゅうにゅう')),
+      ('場所の絞り込み', (t) => t.tap(find.widgetWithText(ChoiceChip, '冷蔵'))),
+    ]) {
+      testWidgets('「使った」のあとの読み直しの途中に$howをして、どちらも失敗したら、変える前の数量を残さない', (tester) async {
+        final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('牛乳', quantity: 3));
+        // 「使った」は届き、そのあとの読み直しの返事が遅れている
+        backend.delayAfterConsume = const Duration(seconds: 3);
+        await tester.tap(findConsume());
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(backend.items.single['quantity'], 2);
+        // 読み直しているだけなら、一覧は出したまま（ちらつかない）
+        expect(find.byType(ItemTile), findsOneWidget);
+
+        backend.down = true;
+        await act(tester);
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+        expect(find.byType(ItemTile), findsNothing);
+        expect(find.byType(LinearProgressIndicator), findsOneWidget);
+        await tester.pump(const Duration(seconds: 8));
+        await tester.pumpAndSettle();
+        expect(find.byType(ItemTile), findsNothing);
+        expect(find.byKey(const ValueKey('stale-note')), findsNothing);
+        expect(find.text('サーバーにつながりません'), findsOneWidget);
+
+        // 「再読み込み」の途中の検索でも同じ
+        await tester.tap(find.text('再読み込み'));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.byType(ItemTile), findsNothing);
+        await tester.enterText(find.byKey(const ValueKey('home-search')), '牛乳');
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+        expect(find.byType(ItemTile), findsNothing);
+        await tester.pump(const Duration(seconds: 8));
+        await tester.pumpAndSettle();
+        expect(find.byType(ItemTile), findsNothing);
+
+        backend
+          ..down = false
+          ..delay = Duration.zero;
+        await tester.tap(find.text('再読み込み'));
+        await tester.pumpAndSettle();
+        expect(find.text('牛乳 2個（冷蔵）'), findsOneWidget);
+        expect(find.byType(ItemTile), findsOneWidget);
+      });
+    }
 
     testWidgets('検索したときに家族から外れていたら（401）、一覧を残さず最初の画面に戻る', (tester) async {
       final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('牛乳'));

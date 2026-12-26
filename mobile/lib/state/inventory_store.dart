@@ -43,6 +43,14 @@ class InventoryStore extends ChangeNotifier {
   /// 圏外の店でも「家にある？」に答えられるように一覧は残し、画面で [loadedAt] の時点の内容だと知らせる
   bool stale = false;
 
+  /// 手元の一覧が、在庫を変える前のものかもしれない。変えたあとの読み直し（[refresh]）を始めてから、読めるまで
+  bool _outdated = false;
+
+  /// [_outdated] の一覧・答えを画面に出さない（数量が古く、「使った」を二重に押せてしまうため）。
+  /// 読めなかったとき・読み直しの途中に検索や絞り込みをしたときに立てる。
+  /// ふつうの読み直しでは立てず、一覧を出したままにする（押すたびに画面がちらつかないように）
+  bool hideList = false;
+
   int _requestId = 0;
 
   /// 家族のほかの端末の変更を取りに行く読み直し（F-033）が走っているか
@@ -92,10 +100,12 @@ class InventoryStore extends ChangeNotifier {
       for (final i in all) i.signature,
       '${s.total}/${s.expired}/${s.expiringSoon}',
     ].join('\n');
-    final changed = signature != _loadedSignature || error != null || stale;
+    final changed = signature != _loadedSignature || error != null || stale || hideList;
     _loadedSignature = signature;
     loadedAt = DateTime.now();
     stale = false;
+    _outdated = false;
+    hideList = false;
     this.all = all;
     _filter();
     summary = s;
@@ -118,7 +128,7 @@ class InventoryStore extends ChangeNotifier {
   /// （在庫を変えたあとの読み直しでは使わない。変える前の数量のまま出て、二重に押されるため）
   Future<void> refresh({bool keepOnFailure = false}) async {
     final requestId = ++_requestId;
-    // すでにエラーを出しているときは、一覧が古い（変える前の）かもしれないので残さない
+    if (!keepOnFailure) _outdated = true;
     final keep = keepOnFailure && _canKeep;
     // しばらく読めていないなら、返事を待つあいだも最新のように見せない
     if (keep && DateTime.now().difference(loadedAt!) > staleAfter) stale = true;
@@ -148,6 +158,8 @@ class InventoryStore extends ChangeNotifier {
         stale = true;
       } else {
         error = e.message;
+        // このあとの再読み込み・検索の途中に、古い一覧を出さない
+        if (_outdated) _hideList();
       }
     } finally {
       if (requestId == _requestId) {
@@ -170,25 +182,41 @@ class InventoryStore extends ChangeNotifier {
     _loadedSignature = null;
     loadedAt = null;
     stale = false;
+    _outdated = false;
+    hideList = false;
     locationFilter = null;
     query = '';
   }
 
   Future<void> setLocationFilter(StorageLocation? location) {
     locationFilter = location;
-    if (_canKeep) _filter();
+    _filterLoaded();
     return refresh(keepOnFailure: true);
   }
 
   Future<void> setQuery(String q) {
     query = q;
     // 店内の弱い電波でも待たせないように、読み込んである在庫で先に答え、そのあと読み直す（F-045）
-    if (_canKeep) _filter();
+    _filterLoaded();
     return refresh(keepOnFailure: true);
   }
 
   /// 前に読んだ一覧を、そのまま出してよいか
-  bool get _canKeep => loadedAt != null && error == null;
+  bool get _canKeep => loadedAt != null && error == null && !_outdated;
+
+  /// 読み込んである在庫で先に答える。出してよい一覧でなければ、読めるまで隠す
+  void _filterLoaded() {
+    if (_canKeep) {
+      _filter();
+    } else {
+      _hideList();
+    }
+  }
+
+  void _hideList() {
+    hideList = true;
+    stockCheck = null;
+  }
 
   Future<Item> add(ItemInput input) async {
     final item = await api.createItem(input);

@@ -418,19 +418,19 @@ class _HomeScreenState extends State<HomeScreen> {
           // 絞り込みのチップより下に出す（上に出すとチップがずれ、続けて押すとカードに当たる）。
           // 場所で絞り込んでいるあいだは、ほかの場所の期限が近い物も知らせる（F-006）。使い切った直後の行を残しているあいだは
           // カードも変えない（高さが変わって一覧がずれないように。F-035）
-          if (!_searching && store.error == null && store.locationFilter != null)
+          if (!_searching && store.error == null && !store.hideList && store.locationFilter != null)
             SliverToBoxAdapter(
               child: UseSoonCard(
                 stock: [...store.all, for (final g in _visibleGone) g.item],
                 today: DateTime.now(),
               ),
             ),
-          if (store.loading && store.items.isEmpty && store.stockCheck == null)
+          if (store.loading && (store.hideList || store.items.isEmpty && store.stockCheck == null))
             const SliverToBoxAdapter(child: LinearProgressIndicator()),
           // 捨てた物は一覧の下に置く（初めて捨てたときに出ても、行がずれない。F-035）。食材がなければ上に出す
-          if (_rows().isEmpty && !_searching) ?discards,
+          if (_rows().isEmpty && !_searching && !store.hideList) ?discards,
           ..._buildBody(context),
-          if (_rows().isNotEmpty) ?discards,
+          if (_rows().isNotEmpty && !store.hideList) ?discards,
           const SliverToBoxAdapter(child: SizedBox(height: 24)),
         ],
       ),
@@ -453,6 +453,8 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ];
     }
+    // 在庫を変える前の一覧かもしれないあいだは、読めるまで出さない（上の線で読み込み中と分かる）
+    if (store.hideList) return const [];
     // 検索中は、まず「家にある？」に答える（F-030②：店で重複して買わない・買い忘れない）
     // 使い切った直後の行を残しているあいだは、答えも変えない（高さが変わって、二度押しが答えの中のボタンに当たるため。F-038）
     final kept = [for (final g in _visibleGone) if (g.query == store.query) g.item];
