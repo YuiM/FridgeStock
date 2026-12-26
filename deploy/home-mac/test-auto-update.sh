@@ -3,21 +3,23 @@
 # 仮の HOME・偽の launchctl / gh / install.sh / サーバーで動かすので、本物の家族用サーバーと DB には触れない。
 set -uo pipefail
 SRC="$(cd "$(dirname "$0")" && pwd)"
-T="$(mktemp -d)"
+T="$(mktemp -d)" && [ -d "$T" ] || exit 1
 export HOME="$T/home" FAKE_PORT="${FAKE_PORT:-18090}" GIT_CONFIG_GLOBAL=/dev/null
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 H="$HOME/Library/Application Support/FridgeStock"
 R="$T/repo"
 PIDF="$T/pid"; export PIDF
-stop() { [ -f "$PIDF" ] && kill "$(cat "$PIDF")" 2>/dev/null; rm -f "$PIDF"; }
-trap 'stop; rm -rf "$T"' EXIT
+stop() { [ -f "$PIDF" ] && kill -9 "$(cat "$PIDF")" 2>/dev/null; rm -f "$PIDF"; }
+trap 'stop; rm -rf "${T:?}"' EXIT
 curl -s -m 2 -o /dev/null "http://127.0.0.1:$FAKE_PORT/" && { echo "ポート $FAKE_PORT が使われている"; exit 1; }
 
 mkdir -p "$T/stub" "$HOME/Library/LaunchAgents" "$H/bin" "$H/web"
 cat > "$T/stub/launchctl" <<'S'
 #!/bin/bash
 # bootout で止め、bootstrap で起動する
-[ -f "$PIDF" ] && kill "$(cat "$PIDF")" 2>/dev/null && sleep 0.3
+# FAKE_STUCK を付けると、前のプロセスが止まらない（新しい版はポートを取れない）
+[ -n "${FAKE_STUCK:-}" ] && exit 0
+[ -f "$PIDF" ] && kill -9 "$(cat "$PIDF")" 2>/dev/null && sleep 0.3
 rm -f "$PIDF"
 if [ "$1" = bootstrap ]; then
   nohup "$HOME/Library/Application Support/FridgeStock/bin/fridgestock-backend" >/dev/null 2>&1 &
@@ -29,9 +31,10 @@ printf '#!/bin/bash\necho "${FAKE_CI:-ok}"\n' > "$T/stub/gh"
 chmod +x "$T/stub/"*
 export PATH="$T/stub:$PATH"
 
-git init -q --bare -b main "$T/origin.git"
-git clone -q "$T/origin.git" "$R" 2>/dev/null
-cd "$R" && git checkout -q -b main
+git init -q --bare -b main "$T/origin.git" || exit 1
+git clone -q "$T/origin.git" "$R" 2>/dev/null || exit 1
+cd "$R" || exit 1   # ここで止めないと、今いる本物のリポジトリで続けてしまう
+git checkout -q -b main
 mkdir -p deploy/home-mac backend/src backend/migrations mobile/lib
 cp "$SRC/auto-update.sh" "$SRC/backup.sh" deploy/home-mac/
 printf 'mobile/build\n' > .gitignore
@@ -42,6 +45,11 @@ cat > deploy/home-mac/install.sh <<'S'
 set -euo pipefail
 R="$(cd "$(dirname "$0")/../.." && pwd)"; H="$HOME/Library/Application Support/FridgeStock"
 MODE="$(cat "$R/backend/src/mode")"
+if [ "${1:-}" != --swap-only ]; then
+  [ "$MODE" != buildfail ] || exit 1
+  mkdir -p "$R/mobile/build/web"; cp "$R/mobile/lib/app" "$R/mobile/build/web/main.dart.js"
+fi
+[ "${1:-}" != --build-only ] || exit 0
 cat > "$H/bin/fridgestock-backend" <<P
 #!/usr/bin/env python3
 import http.server, os, sys
@@ -58,14 +66,12 @@ class S(http.server.BaseHTTPRequestHandler):
 http.server.HTTPServer(("127.0.0.1", $FAKE_PORT), S).serve_forever()
 P
 chmod +x "$H/bin/fridgestock-backend"
-[ "$MODE" != buildfail ] || exit 1
-mkdir -p "$R/mobile/build/web"; cp "$R/mobile/lib/app" "$R/mobile/build/web/main.dart.js"
-rm -rf "$H/web"; cp -R "$R/mobile/build/web" "$H/web"
+rm -rf "${H:?}/web"; cp -R "$R/mobile/build/web" "$H/web"
 echo "接続先 $FRIDGESTOCK_ORIGIN"
 launchctl bootout x; launchctl bootstrap x
 S
 chmod +x deploy/home-mac/*.sh
-commit() { git add -A && git commit -qm "$1" && git push -q origin main; }
+commit() { [ "$(pwd -P)" = "$(cd "$R" && pwd -P)" ] || exit 1; git add -A && git commit -qm "$1" && git push -q origin main; }
 commit first
 
 /usr/bin/sqlite3 "$H/fridgestock.db" 'create table households(id); insert into households values(1);'
@@ -94,20 +100,40 @@ echo memo > README.md; commit docs
 check "文書だけの変更では何もしない" 0 v1 "反映するものはない"
 echo v2 > mobile/lib/app; commit v2
 FAKE_CI=ng check "CI が合格していなければ反映しない" 10 v1 "CI がまだ"
-echo x > dirty; check "途中の変更があれば反映しない" 10 v1 "途中の変更"; rm dirty
-git checkout -q -b other; check "main 以外では反映しない" 10 v1 "main ではない"; git checkout -q main
-check "新しい版を反映する" 0 v2 "反映しました"
+echo x > dirty; git checkout -q -b other
+check "作業フォルダの途中の変更やブランチに関係なく、main を反映する" 0 v2 "反映しました"
+[ -e "$HOME/Library/Caches/FridgeStock/deploy-src/dirty" ] && { echo "× 途中の変更が写しに入った"; FAIL=1; }
+rm dirty; git checkout -q main
 [ "$(cat "$H/deployed-sha")" = "$(git rev-parse HEAD)" ] || { echo "× 入っている版の記録"; FAIL=1; }
 ls "$H/backups/"*.db >/dev/null 2>&1 || { echo "× DB の控え"; FAIL=1; }
 GOOD="$(git rev-parse HEAD)"
-for m in buildfail dead open; do
+PID0="$(cat "$PIDF")"
+echo buildfail > backend/src/mode; commit buildfail
+check "ビルドに失敗したら、動いているサーバーに触らない" 10 v2 "ビルドできない"
+[ "$(cat "$PIDF")" = "$PID0" ] || { echo "× ビルドの失敗でサーバーを入れ直した"; FAIL=1; }
+for m in dead open; do
   echo $m > backend/src/mode; echo "bad-$m" > mobile/lib/app; commit "$m"
   check "失敗したら前の版に戻す（$m）" 20 v2 "前の版に戻しました"
-  check "失敗した版はくり返し試さない（$m）" 10 v2 "前に反映に失敗"
+  echo "$m" >> README.md; commit "docs-$m"
+  check "失敗した中身は、文書のコミットのあともくり返し試さない（$m）" 10 v2 "前に反映に失敗"
 done
 [ "$(cat "$H/deployed-sha")" = "$GOOD" ] || { echo "× 失敗したときに版の記録が変わった"; FAIL=1; }
+echo ok > backend/src/mode; echo stuck > mobile/lib/app; commit stuck
+FAKE_STUCK=1 check "前のプロセスが答え続けていたら、反映したことにしない" 20 v2 "起動しない"
 echo ok > backend/src/mode; echo v3 > mobile/lib/app; commit v3
 check "直した版は反映する" 0 v3 "反映しました"
+# 入れ替えの途中で強制終了した状態：起動しない版が bin にあり、サーバーは止まり、印とロックが残っている
+GOOD_BIN="$(cksum < "$H/bin/fridgestock-backend")"
+rm -rf "${H:?}/previous"; mkdir "$H/previous"; cp -Rp "$H/bin" "$H/web" "$H/previous/"; cp "$HOME/Library/LaunchAgents/com.fridgestock.server.plist" "$H/previous/server.plist"
+printf '#!/bin/bash\nexit 1\n' > "$H/bin/fridgestock-backend"; stop; echo x > "$H/updating"
+mkdir "$H/auto-update.lock"; echo 999999 > "$H/auto-update.lock/pid"
+check "途中で止まった入れ替えは、次の回が前の版に戻す" 20 v3 "途中で止まっていた"
+[ "$(cksum < "$H/bin/fridgestock-backend")" = "$GOOD_BIN" ] && [ ! -e "$H/updating" ] || { echo "× 途中で止まったあとの戻し"; FAIL=1; }
+echo '# x' >> deploy/home-mac/backup.sh; commit backup
+check "控えのスクリプトの変更も反映する" 0 v3 "反映しました"
+mkdir "$H/auto-update.lock"; echo $$ > "$H/auto-update.lock/pid"
+[[ "$(deploy/home-mac/auto-update.sh)" == *"動いている"* ]] && echo "○ 動いている反映があれば、重ねて始めない" || { echo "× 二重の反映"; FAIL=1; }
+rm -f "$H/auto-update.lock/pid"; rmdir "$H/auto-update.lock"
 echo 'alter table a add y;' > backend/migrations/0002.sql; echo v4 > mobile/lib/app; commit db
 check "DB の形を変える変更は反映しない" 10 v3 "DB の形"
 stop; sleep 0.5

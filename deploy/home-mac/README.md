@@ -30,11 +30,13 @@ backend を release ビルドしてコピーし、launchd に登録します（�
 
 `./auto-update.sh` が、main の最新を家族用サーバーに入れます。毎日の改善で、マージのあとに流します。
 
-- 順番: 反映してよい状態か確かめる → DB の控え → `install.sh` → 動きの確認 → だめなら前の版（`previous/`）に戻す
-- 反映しないとき: DB の形を変える変更（`backend/migrations`）がある・main の CI が合格していない・作業フォルダに途中の変更がある・前に失敗した版
+- 順番: main の最新を専用の写し（`~/Library/Caches/FridgeStock/deploy-src`）に取り出してビルド → DB の控え → 入れ替え → 動きの確認 → だめなら前の版（`previous/`）に戻す
+- 写しでビルドするので、このフォルダの途中の変更やブランチは家族に届かない。ビルドに失敗しても、動いているサーバーには触らない
+- 反映しないとき: DB の形を変える変更（`backend/migrations`）がある・main の CI が合格していない・前に失敗した中身のまま
 - いま入っている版は `deployed-sha`、ログは `~/Library/Logs/FridgeStock/auto-update.log`
 - **DB は戻さない**（その間に家族が入れた在庫が消えるため）。DB を戻すときは、`backups/` から人が行う
-- `install.sh` を手で使ったときは、`git rev-parse HEAD > ~/Library/Application\ Support/FridgeStock/deployed-sha` で版を書き直す
+- 入れ替えの途中で強制終了したときは `updating` が残り、次に流したときに、まず前の版へ戻す
+- `install.sh` を手で使ったときも、版は自動で記録される（コミットしていない変更があると「不明」になり、自動の反映は止まる）
 - テスト: `./test-auto-update.sh`（仮のフォルダで動き、本物の家族用サーバーには触れない）
 
 ## 2. Mac を眠らせない

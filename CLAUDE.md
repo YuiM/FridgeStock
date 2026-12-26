@@ -52,6 +52,6 @@
 - 次にやることは `docs/backlog.md`、ペルソナ（家族）は `docs/personas.md`
 - テストは、開発 backend（8080）と Web 版（`flutter build web` → 5180）を iPhone シミュレーターの Safari で開いて行う（家族は iPhone のブラウザ版を使っているため、ここがいちばん大事）。Flutter アプリは `fridgestock-app-verify`
 - iPhone のシミュレーターでの確認は、無人の回も毎回行う（共通スキルの「3a」）。操作できないときは内蔵ブラウザ（375px）の結果で進め、「シミュレーター未検証」と理由を書く。サーバーの起動（`preview_start` が断られたとき）・2台目の端末・日本語の文字切れの確かめ方は `fridgestock-app-verify` の「Web」
-- **家族用サーバー（8090）には、テストで書き込まない・止めない**。反映は `daily/`・`weekly/` の PR をマージし、main の CI が合格したあとに、手元の main を最新にして `deploy/home-mac/auto-update.sh` を1回だけ流す（共通スキルの「4b」）
+- **家族用サーバー（8090）には、テストで書き込まない・止めない**。反映は `daily/`・`weekly/` の PR をマージし、main の CI が合格したあとに `deploy/home-mac/auto-update.sh` を1回だけ、バックグラウンドで流す（共通スキルの「4b」）
 - 家族に入っている版は `~/Library/Application Support/FridgeStock/deployed-sha`（コミットの SHA）。自動で反映できなかったものだけを、`docs/backlog.md` の「家族に未反映」に理由と一緒に書く
 - ユーザーが「Go」と言ったら、`daily-improve` を FridgeStock で1周回す
