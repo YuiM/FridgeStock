@@ -52,6 +52,14 @@ void main() {
   });
 
   group('planBulkAdd', () {
+    test('「冷凍〜」は冷凍庫に入れ、似ていても別の物は1品にまとめない', () {
+      final entries = planBulkAdd('冷凍えび、ポカリ、アクエリアス、牛こま、牛切り落とし', null, today);
+      expect([for (final e in entries) e.input.name], ['冷凍えび', 'ポカリ', 'アクエリアス', '牛こま', '牛切り落とし']);
+      expect(entries.first.input.location, StorageLocation.freezer);
+      expect(entries.first.input.expiryDate, today.add(const Duration(days: 30)));
+      expect(entries.first.source, BulkSource.guide);
+    });
+
     test('家族の履歴 → 辞書の目安 → 目安なし の順で中身を決める', () async {
       final quickAdd = QuickAddStore(MemoryQuickAddStorage());
       await quickAdd.record(

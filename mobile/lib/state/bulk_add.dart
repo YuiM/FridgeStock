@@ -145,7 +145,7 @@ BulkEntry _entryFor(String name, double? quantity, String? unit, QuickAddStore? 
       source: BulkSource.history,
     );
   }
-  final g = FoodGuide.lookup(name);
+  final g = FoodGuide.estimate(name);
   if (g != null) {
     return BulkEntry(
       input: ItemInput(
