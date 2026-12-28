@@ -1144,10 +1144,28 @@ void main() {
       testWidgets('1本だけ分ける途中（$op）で返事が切れたら、もう一度押させず、合計を見て直すように言う', (tester) async {
         final backend = await openOne(tester, lose: {op});
         expect([for (final i in backend.items) i['quantity']], op.endsWith('consume') ? [2, 1] : [3, 1]);
-        expect(find.textContaining('合わせて3本のはずです'), findsOneWidget);
+        expect(find.textContaining('全部で3本のはずです'), findsOneWidget);
         expect(find.textContaining('もう一度押して'), findsNothing);
       });
     }
+
+    testWidgets('前に開けた1本や、ほかの単位の行があっても、案内する合計は同じ名前・単位の全部', (tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) {
+        b.seed('牛乳', unit: '本', quantity: 3, expiry: day(9));
+        b.seed('牛乳', unit: '本', expiry: day(1));
+        b.seed('牛乳', unit: 'パック', quantity: 5, expiry: day(1));
+      });
+      backend.loseReply.add('POST /api/items/:id/consume');
+      await tester.tap(find.textContaining('3本'));
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('open-one')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('全部で4本のはずです'), findsOneWidget);
+      final milk = backend.items.where((i) => i['unit'] == '本').map((i) => i['quantity'] as num);
+      expect(milk.reduce((a, b) => a + b), 4);
+    });
 
     testWidgets('取り消すまでに家族が残りを1本使っていたら、その分は戻さない', (tester) async {
       final backend = await openOne(tester);
@@ -1180,7 +1198,7 @@ void main() {
       await tester.tap(find.text('取り消す'));
       await tester.pumpAndSettle();
       expect([for (final i in backend.items) i['quantity']], [3, 1]);
-      expect(find.textContaining('合わせて3本のはずです'), findsOneWidget);
+      expect(find.textContaining('全部で3本のはずです'), findsOneWidget);
     });
 
     testWidgets('保存していない変更があるときは、消さずに先に保存するように言う', (tester) async {

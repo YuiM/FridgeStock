@@ -387,7 +387,8 @@ class InventoryStore extends ChangeNotifier {
   /// [onlyOne] なら1つだけを別の行に分けて縮め、まだ開けていない残りの期限は変えない。
   /// 画面を開いているあいだに家族が使った分を戻さないように、いまの在庫を読んでから変える
   Future<OpenOutcome> open(Item item, {required bool onlyOne}) async {
-    final before = (await api.fetchItems()).where((i) => i.id == item.id).firstOrNull;
+    final stock = await api.fetchItems();
+    final before = stock.where((i) => i.id == item.id).firstOrNull;
     final expiry = before == null ? null : openedExpiry(before, DateTime.now());
     if (before == null || expiry == null) {
       await refresh();
@@ -401,7 +402,7 @@ class InventoryStore extends ChangeNotifier {
     final OpenOutcome outcome;
     if (onlyOne && before.quantity > 1) {
       // 先に分けた行を作る（途中で切れても、家にある物が一覧から消えないように）
-      final message = _splitUnsure(before, before.quantity);
+      final message = _splitUnsure(before, stock);
       final opened = await _change(
         () => api.createItem(_copyOf(before, quantity: 1, expiryDate: expiry)),
         unsureMessage: message,
@@ -429,10 +430,16 @@ class InventoryStore extends ChangeNotifier {
     return outcome;
   }
 
-  /// 2回に分けて送る途中で返事が切れたときの案内。もう一度押すと数がずれるので、合計を見て直してもらう
-  static String _splitUnsure(Item item, double total) =>
-      '返事が途中で切れました。「${item.name}」は合わせて${formatQuantity(total)}${item.unit}のはずです。'
-      '一覧の合計がちがうときは、行を押して数量を直してください';
+  /// 2回に分けて送る途中で返事が切れたときの案内。もう一度押すと数がずれるので、合計を見て直してもらう。
+  /// 合計は、変える直前の在庫 [stock] にある同じ名前・単位の行を全部足す（前に開けた1本の行などもあるため）
+  static String _splitUnsure(Item item, List<Item> stock) {
+    final name = normalizeFoodName(item.name);
+    final total = stock
+        .where((i) => normalizeFoodName(i.name) == name && i.unit.trim() == item.unit.trim())
+        .fold<double>(0, (sum, i) => sum + i.quantity);
+    return '返事が途中で切れました。一覧の「${item.name}」は全部で${formatQuantity(total)}${item.unit}のはずです。'
+        'ちがうときは、行を押して数量を直してください';
+  }
 
   /// [open] を取り消す。1つだけ分けたときは、いまの在庫を読んでから戻す
   /// （その間に家族が使った分を戻さないように）
@@ -454,7 +461,7 @@ class InventoryStore extends ChangeNotifier {
       } else {
         // 先に数を戻す（途中で切れても、家にある物が一覧から消えないように）
         final total = rest.quantity + opened.quantity;
-        final message = _splitUnsure(o.before, total);
+        final message = _splitUnsure(o.before, now);
         await _change(() => api.setQuantity(rest.id, total), unsureMessage: message);
         await _change(() => api.deleteItem(splitId), unsureMessage: message);
       }

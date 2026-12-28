@@ -32,11 +32,17 @@ const _knownPrefixes = {
 /// 名前の後ろの「（無糖）」「900ml」「4枚入り」
 final _sizeSuffix = RegExp(r'(\(.*\)|[0-9.]+(ml|l|g|kg|枚|本|個|袋|丁|ぱっく)(入り?)?)$');
 
+/// 目安が長め（4日以上）の物で、後ろのかっこの中にあってよい言葉。
+/// 「チーズ（モッツァレラ）」「キムチ（豚）」には長い日数を出さない
+const _knownNotes = {'無糖', '加糖', 'ぷれーん', '国産', '徳用', 'お徳用', '大容量'};
+
 /// 開けてから食べきる目安の日数。名前がその物（で終わる）ときだけ。
 /// 「チーズハンバーグ」「キムチ鍋」のように途中に入っているだけの料理や、迷う名前は null
 int? openedDaysFor(String itemName) {
-  final name = normalizeFoodName(itemName).replaceFirst(_sizeSuffix, '');
-  if (_dry.any(name.contains)) return null;
+  final full = normalizeFoodName(itemName);
+  if (_dry.any(full.contains)) return null;
+  final name = full.replaceFirst(_sizeSuffix, '');
+  final suffix = full.substring(name.length);
   final guide = FoodGuide.estimate(name);
   final days = openedDays[guide?.name];
   if (guide == null || days == null) return null;
@@ -44,6 +50,9 @@ int? openedDaysFor(String itemName) {
     ..sort((a, b) => b.length.compareTo(a.length));
   if (keys.isEmpty) return null;
   final prefix = name.substring(0, name.length - keys.first.length);
+  if (days > 3 && suffix.startsWith('(') && !_knownNotes.contains(suffix.substring(1, suffix.length - 1))) {
+    return null;
+  }
   if (days > 3 && prefix.isNotEmpty) {
     final known = _knownPrefixes[guide.name] ?? const <String>[];
     if (!known.map(normalizeFoodName).contains(prefix)) return null;
