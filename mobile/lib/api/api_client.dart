@@ -22,6 +22,9 @@ class ApiException implements Exception {
   final String message;
   final int? statusCode;
 
+  /// 返事が届かなかった（時間切れ・途中で切れた）。変更はサーバーに届いているかもしれない（F-050）
+  bool get noReply => statusCode == null || statusCode == 502 || statusCode == 504;
+
   /// 家族に参加していない／参加が取り消された
   bool get isUnauthorized => statusCode == 401;
 
@@ -116,6 +119,14 @@ class ApiClient {
   Future<Item> setQuantity(String id, double quantity) async {
     final body = await _send(() => _client.patch(_uri('/api/items/$id'),
         headers: _headers(json: true), body: jsonEncode({'quantity': quantity})));
+    return Item.fromJson(body as Map<String, dynamic>);
+  }
+
+  /// 期限だけを変える（「開けた」とその取り消し）。null なら期限なし
+  Future<Item> setExpiry(String id, DateTime? expiry) async {
+    final body = await _send(() => _client.patch(_uri('/api/items/$id'),
+        headers: _headers(json: true),
+        body: jsonEncode({'expiry_date': expiry == null ? null : formatDate(expiry)})));
     return Item.fromJson(body as Map<String, dynamic>);
   }
 

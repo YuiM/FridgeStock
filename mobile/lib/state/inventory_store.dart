@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../api/api_client.dart';
 import '../models/food_guide.dart';
 import '../models/item.dart';
+import '../models/opened_guide.dart';
 import 'stock_check.dart';
 
 /// 最後に読めてからこの時間がたったら、読み直すまで「最新ではないかもしれない」と知らせる（ふだんは30秒ごとに読んでいる）
@@ -218,8 +219,21 @@ class InventoryStore extends ChangeNotifier {
     stockCheck = null;
   }
 
+  /// 在庫を変える操作を送る。返事が届かなかったときは、サーバーには届いているかもしれないので、
+  /// 変える前の数量を残さず読み直す（もう一度押して二重に減らさないように。F-050）
+  Future<T> _change<T>(Future<T> Function() send) async {
+    try {
+      return await send();
+    } on ApiException catch (e) {
+      if (!e.noReply) rethrow;
+      await refresh();
+      if (error != null) rethrow; // 読み直しもできない。一覧の代わりに「再読み込み」が出ている
+      throw ApiException('返事がなく、記録できたか分かりません。一覧で確かめてから、もう一度押してください');
+    }
+  }
+
   Future<Item> add(ItemInput input) async {
-    final item = await api.createItem(input);
+    final item = await _change(() => api.createItem(input));
     await refresh();
     return item;
   }
@@ -236,9 +250,10 @@ class InventoryStore extends ChangeNotifier {
         break;
       }
     }
-    final item = same == null
-        ? await api.createItem(input)
-        : await api.setQuantity(same.id, same.quantity + input.quantity);
+    final before = same;
+    final item = await _change(() => before == null
+        ? api.createItem(input)
+        : api.setQuantity(before.id, before.quantity + input.quantity));
     final others = sameFoodInStock(input.name, candidates).where((i) => i.id != same?.id).toList();
     await refresh();
     return QuickAddOutcome(
@@ -295,71 +310,121 @@ class InventoryStore extends ChangeNotifier {
   /// [addOrMerge] を取り消す（新しい行なら消し、足した分なら元の数量に戻す）
   Future<void> undoQuickAdd(QuickAddOutcome outcome) async {
     final previous = outcome.previousQuantity;
-    if (previous == null) {
-      await api.deleteItem(outcome.item.id);
-    } else {
-      await api.setQuantity(outcome.item.id, previous);
-    }
+    await _change<void>(() => previous == null
+        ? api.deleteItem(outcome.item.id)
+        : api.setQuantity(outcome.item.id, previous));
     await refresh();
   }
 
   Future<Item> update(String id, ItemInput input) async {
-    final item = await api.updateItem(id, input);
+    final item = await _change(() => api.updateItem(id, input));
     await refresh();
     return item;
   }
 
   Future<void> remove(String id) async {
-    await api.deleteItem(id);
+    await _change(() => api.deleteItem(id));
     await refresh();
   }
 
   /// 使った分を減らす。使い切ったら null。
   Future<Item?> consume(Item item, double amount) async {
-    final result = await api.consumeItem(item.id, amount);
+    final result = await _change(() => api.consumeItem(item.id, amount));
     await refresh();
     return result;
   }
 
   /// 捨てる（F-004）。「使った」とは別に数える。[amount] を省略すると残り全部（④ 一部だけ捨てる）
   Future<DiscardOutcome> discard(Item item, {double? amount}) async {
-    final r = await api.discardItem(item.id, amount: amount);
+    final r = await _change(() => api.discardItem(item.id, amount: amount));
     await refresh();
     return DiscardOutcome(after: r.item, discardId: r.discardId);
   }
 
   /// [discard] を取り消す。捨てた記録を消し、在庫を元に戻す
   Future<void> undoDiscard(Item before, DiscardOutcome outcome) async {
-    await api.deleteDiscard(outcome.discardId);
+    await _change(() => api.deleteDiscard(outcome.discardId));
     await undoConsume(before, outcome.after);
   }
 
   /// 古い在庫を片付ける（F-029：新しく買った物を登録するときに、前の分を「使い切った」）。
   /// 数量 0 の在庫は「使った」が送れないので消す。取り消しは [undoConsume]（after は null）
   Future<void> finish(Item item) async {
-    if (item.quantity > 0) {
-      await api.consumeItem(item.id, item.quantity);
-    } else {
-      await api.deleteItem(item.id);
-    }
+    await _change<void>(() =>
+        item.quantity > 0 ? api.consumeItem(item.id, item.quantity) : api.deleteItem(item.id));
     await refresh();
   }
 
   /// [consume] を取り消す。[before] は使う前の在庫、[after] は consume の戻り値。
   /// 使い切って消えた物は同じ内容で作り直す（id は新しくなる）。
   Future<void> undoConsume(Item before, Item? after) async {
-    if (after != null) {
-      await api.setQuantity(before.id, before.quantity);
+    await _change<void>(() => after != null
+        ? api.setQuantity(before.id, before.quantity)
+        : api.createItem(_copyOf(before)));
+    await refresh();
+  }
+
+  static ItemInput _copyOf(Item i, {double? quantity, DateTime? expiryDate}) => ItemInput(
+        name: i.name,
+        category: i.category,
+        quantity: quantity ?? i.quantity,
+        unit: i.unit,
+        location: i.location,
+        expiryDate: expiryDate ?? i.expiryDate,
+        note: i.note,
+      );
+
+  /// 「開けた」（F-043）：期限を、開けてからの目安まで縮める。
+  /// [onlyOne] なら1つだけを別の行に分けて縮め、まだ開けていない残りの期限は変えない。
+  /// 画面を開いているあいだに家族が使った分を戻さないように、いまの在庫を読んでから変える
+  Future<OpenOutcome> open(Item item, {required bool onlyOne}) async {
+    final before = (await api.fetchItems()).where((i) => i.id == item.id).firstOrNull;
+    final expiry = before == null ? null : openedExpiry(before, DateTime.now());
+    if (before == null || expiry == null) {
+      await refresh();
+      throw ApiException(
+        before == null
+            ? '「${item.name}」はもう在庫にありません。家族が使い切ったかもしれません'
+            : '「${before.name}」の期限は、もう短くなっています',
+        statusCode: 409,
+      );
+    }
+    final OpenOutcome outcome;
+    if (onlyOne && before.quantity > 1) {
+      // 先に分けた行を作る（途中で切れても、家にある物が一覧から消えないように）
+      final opened = await _change(() => api.createItem(_copyOf(before, quantity: 1, expiryDate: expiry)));
+      try {
+        await _change(() => api.consumeItem(before.id, 1));
+      } on ApiException catch (e) {
+        // はっきり断られたときだけ、作った行を片付ける。届いたか分からないときは残し、一覧で確かめてもらう
+        if (!e.noReply) {
+          try {
+            await api.deleteItem(opened.id);
+          } on ApiException {
+            // 片付けられなくても、もとの失敗を知らせる
+          }
+          await refresh();
+        }
+        rethrow;
+      }
+      outcome = OpenOutcome(before: before, expiry: expiry, splitId: opened.id);
     } else {
-      await api.createItem(ItemInput(
-        name: before.name,
-        category: before.category,
-        quantity: before.quantity,
-        unit: before.unit,
-        location: before.location,
-        expiryDate: before.expiryDate,
-        note: before.note,
-      ));
+      await _change(() => api.setExpiry(before.id, expiry));
+      outcome = OpenOutcome(before: before, expiry: expiry);
+    }
+    await refresh();
+    return outcome;
+  }
+
+  /// [open] を取り消す
+  Future<void> undoOpen(OpenOutcome o) async {
+    final splitId = o.splitId;
+    if (splitId == null) {
+      await _change(() => api.setExpiry(o.before.id, o.before.expiryDate));
+    } else {
+      // 先に数を戻す（途中で切れても、家にある物が一覧から消えないように）
+      await _change(() => api.setQuantity(o.before.id, o.before.quantity));
+      await _change(() => api.deleteItem(splitId));
     }
     await refresh();
   }
@@ -374,6 +439,20 @@ class DiscardOutcome {
 
   /// 捨てた記録の id（取り消しに使う）
   final String discardId;
+}
+
+/// [InventoryStore.open] の結果
+class OpenOutcome {
+  const OpenOutcome({required this.before, required this.expiry, this.splitId});
+
+  /// 開ける前の在庫
+  final Item before;
+
+  /// 縮めた期限
+  final DateTime expiry;
+
+  /// 1つだけ分けたときの、開けた物の行の id
+  final String? splitId;
 }
 
 /// まとめて追加の途中で失敗した（[added] はそれまでに入った分）

@@ -3,9 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import '../api/api_client.dart';
 import '../models/food_guide.dart';
 import '../models/item.dart';
+import '../models/opened_guide.dart';
 import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
-import '../widgets/item_tile.dart' show expiryColor;
+import '../theme.dart';
+import '../widgets/item_tile.dart' show expiryColor, stackedTextScale;
 import '../widgets/quick_add_bar.dart';
 import '../widgets/remeasure_on_fonts_load.dart';
 import '../widgets/snack.dart';
@@ -19,6 +21,14 @@ class DiscardRequest {
   final double? amount;
 }
 
+/// 編集画面で「開けた」を押したときに返す（期限を縮める処理と取り消しはホームが行う。F-043）
+class OpenRequest {
+  const OpenRequest({required this.onlyOne});
+
+  /// 1つだけ開けた（残りの期限は変えない）。false なら全部
+  final bool onlyOne;
+}
+
 /// 一部だけ捨てるときに選べる量（整数の数量が2以上のとき。全部は別のボタン）。
 /// 10個の卵なら 1〜5個、3本なら 1・2本。多すぎる選択肢は出さない
 List<double> partialDiscardChoices(double quantity) {
@@ -28,7 +38,7 @@ List<double> partialDiscardChoices(double quantity) {
 }
 
 /// 追加・編集画面。保存・削除に成功したらスナックバー用のメッセージを返して閉じる。
-/// 「捨てた」を押したら [DiscardRequest] を返して閉じる。
+/// 「捨てた」を押したら [DiscardRequest]、「開けた」を押したら [OpenRequest] を返して閉じる。
 class ItemFormScreen extends StatefulWidget {
   const ItemFormScreen({super.key, required this.store, this.item, this.quickAdd, this.initialName});
 
@@ -196,6 +206,63 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
     );
     if (amount == null || !mounted) return;
     Navigator.of(context).pop(DiscardRequest(amount >= item.quantity ? null : amount));
+  }
+
+  /// 編集画面を開いてから、まだ保存していない変更があるか
+  bool get _edited {
+    final item = widget.item!;
+    return _name.text.trim() != item.name ||
+        double.tryParse(_quantity.text) != double.parse(formatQuantity(item.quantity)) ||
+        _unit.text.trim() != item.unit ||
+        _note.text.trim() != (item.note ?? '').trim() ||
+        _category != item.category ||
+        _location != item.location ||
+        _expiry != item.expiryDate;
+  }
+
+  /// 「開けた」（F-043）。2つ以上あれば、1つだけか全部かを聞く
+  Future<void> _askOpen() async {
+    final item = widget.item!;
+    if (_edited) {
+      _showError('変えたところがまだ保存されていません。先に「保存」を押してください');
+      return;
+    }
+    if (!canOpenOne(item)) {
+      Navigator.of(context).pop(const OpenRequest(onlyOne: false));
+      return;
+    }
+    final onlyOne = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('「${item.name}」をいくつ開けましたか？'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('開けた分だけ期限を縮めます。'),
+            const SizedBox(height: 16),
+            FilledButton(
+              key: const ValueKey('open-one'),
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text('1${item.unit}だけ'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              key: const ValueKey('open-all'),
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text('全部（${item.quantityLabel}）'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('キャンセル')),
+        ],
+      ),
+    );
+    if (onlyOne == null || !mounted) return;
+    Navigator.of(context).pop(OpenRequest(onlyOne: onlyOne));
   }
 
   /// 名前が変わったら、カテゴリ・数量・単位・場所・期限の目安を入れ直す（人が変えた項目はそのまま）
@@ -394,6 +461,9 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
           children: [
             if (!_isEdit && widget.quickAdd != null)
               QuickAddBar(store: widget.store, quickAdd: widget.quickAdd!, enabled: !_saving),
+            if (_isEdit)
+              if (openedExpiry(widget.item!, _today) case final until?)
+                _OpenedRow(until: until, today: _today, onOpened: _saving ? null : _askOpen),
             TextFormField(
               controller: _name,
               // よく買う物があるときは、キーボードで候補を隠さない
@@ -469,6 +539,8 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
               // 目安で値が変わったら作り直す（initialValue は最初の1回しか見ないため）
               key: ValueKey('category-$_category'),
               initialValue: _category,
+              // 文字が大きいときに、いちばん長い「惣菜・作り置き」がはみ出さないように
+              isExpanded: true,
               decoration: const InputDecoration(labelText: 'カテゴリ'),
               items: [
                 for (final c in Category.all)
@@ -623,6 +695,65 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 「開けた」の行（F-043）。開けると、書いてある期限より早く傷む物だけに出す
+class _OpenedRow extends StatelessWidget {
+  const _OpenedRow({required this.until, required this.today, required this.onOpened});
+
+  /// いま開けたときの、新しい期限
+  final DateTime until;
+  final DateTime today;
+  final VoidCallback? onOpened;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final days = DateTime.utc(until.year, until.month, until.day)
+        .difference(DateTime.utc(today.year, today.month, today.day))
+        .inDays;
+    final text = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          '開けたら ${until.month}/${until.day} まで',
+          style: const TextStyle(fontSize: 18, height: 1.35, fontWeight: FontWeight.bold),
+        ),
+        Text(
+          '開けた日から$days日が目安です',
+          style: TextStyle(fontSize: 14, height: 1.5, color: scheme.onSurfaceVariant),
+        ),
+      ],
+    );
+    final button = OutlinedButton(
+      key: const ValueKey('open-button'),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: scheme.primary,
+        side: BorderSide(color: scheme.primary, width: 1.5),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        minimumSize: const Size(88, 48),
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+      ),
+      onPressed: onOpened,
+      child: const Text('開けた'),
+    );
+    final stacked = MediaQuery.textScalerOf(context).scale(16) / 16 > stackedTextScale;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 24),
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        border: Border(bottom: BorderSide(color: ShelfColors.of(context).edge, width: 5)),
+      ),
+      child: stacked
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [text, const SizedBox(height: 10), button],
+            )
+          : Row(children: [Expanded(child: text), const SizedBox(width: 12), button]),
     );
   }
 }

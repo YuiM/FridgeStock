@@ -33,6 +33,12 @@ class FakeBackend {
   /// 「使った」が届いたあとの返事が、これだけ遅くなる
   Duration? delayAfterConsume;
 
+  /// ここに入れた操作（「POST /api/items」の形）は、サーバーに届くが、返事が途中で切れる（F-050）
+  final loseReply = <String>{};
+
+  /// ここに入れた操作は、サーバーに断られる
+  final refuse = <String>{};
+
   /// 返事が届くまでの時間（弱い電波を真似る）
   Duration delay = Duration.zero;
 
@@ -48,6 +54,14 @@ class FakeBackend {
   String householdName = 'テスト家';
 
   MockClient get client => MockClient((req) async {
+        final op = '${req.method} ${req.url.path.replaceAll(RegExp(r'(?<=/items/)\w+'), ':id')}';
+        if (refuse.contains(op)) return _json({'error': '断られました'}, 500);
+        final res = await _handle(req);
+        if (loseReply.contains(op)) throw http.ClientException('接続が切れました');
+        return res;
+      });
+
+  Future<http.Response> _handle(http.Request req) async {
         if (delay > Duration.zero) await Future<void>.delayed(delay);
         final path = req.url.path;
         final body = req.body.isEmpty ? null : jsonDecode(req.body);
@@ -170,7 +184,7 @@ class FakeBackend {
           });
         }
         return http.Response('not found', 404);
-      });
+      }
 
   Map<String, dynamic> _household() => {
         'id': 'h1',
@@ -185,12 +199,13 @@ class FakeBackend {
     return {'household': _household(), 'token': token};
   }
 
-  void seed(String name, {String location = 'fridge', num quantity = 1, String? expiry}) => items.add({
+  void seed(String name, {String location = 'fridge', num quantity = 1, String? expiry, String unit = '個'}) =>
+      items.add({
         'id': '${++_seq}',
         'name': name,
         'category': 'other',
         'quantity': quantity,
-        'unit': '個',
+        'unit': unit,
         'location': location,
         'expiry_date': expiry,
         'note': null,
@@ -948,6 +963,178 @@ void main() {
       await tester.tap(find.text('牛乳').first);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('in-stock')), findsNothing);
+    });
+  });
+
+  group('返事が届かないとき（F-050）', () {
+    testWidgets('「使った」が届いて返事だけ切れたら、減ったあとの数量を出し、確かめるように言う', (tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('牛乳', quantity: 3));
+      backend.loseReply.add('POST /api/items/:id/consume');
+      await tester.tap(findConsume());
+      await tester.pumpAndSettle();
+      expect(backend.items.single['quantity'], 2);
+      expect(find.textContaining('2個'), findsOneWidget);
+      expect(find.textContaining('3個'), findsNothing);
+      expect(find.textContaining('記録できたか分かりません'), findsOneWidget);
+    });
+
+    testWidgets('最後の1つなら、一覧から消える', (tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('牛乳'));
+      backend.loseReply.add('POST /api/items/:id/consume');
+      await tester.tap(findConsume());
+      await tester.pumpAndSettle();
+      expect(find.byType(ItemTile), findsNothing);
+      expect(find.byType(GoneTile), findsNothing);
+      expect(find.textContaining('記録できたか分かりません'), findsOneWidget);
+    });
+
+    testWidgets('読み直しもできなければ、変える前の数量を出さず、再読み込みで確かめられる', (tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('牛乳', quantity: 3));
+      backend.loseReply.addAll({'POST /api/items/:id/consume', 'GET /api/items'});
+      await tester.tap(findConsume());
+      await tester.pumpAndSettle();
+      expect(find.byType(ItemTile), findsNothing);
+      backend.loseReply.clear();
+      await tester.tap(find.text('再読み込み'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('2個'), findsOneWidget);
+    });
+  });
+
+  group('「開けた」（F-043）', () {
+    String day(int n) {
+      final d = DateTime.now();
+      return formatDate(DateTime(d.year, d.month, d.day + n));
+    }
+
+    Future<void> openEdit(WidgetTester tester, String name) async {
+      await tester.tap(find.text(name).first);
+      await tester.pumpAndSettle();
+    }
+
+    final button = find.byKey(const ValueKey('open-button'));
+
+    testWidgets('1本なら、押すだけで期限が開けてからの目安に縮み、取り消せる', (tester) async {
+      final (backend, _) =
+          await pumpApp(tester, setup: (b) => b.seed('牛乳', unit: '本', expiry: day(9)));
+      await openEdit(tester, '牛乳');
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(backend.items.single['expiry_date'], day(2));
+      expect(backend.items.single['quantity'], 1);
+      expect(find.textContaining('あと2日'), findsOneWidget);
+      await tester.tap(find.text('取り消す'));
+      await tester.pumpAndSettle();
+      expect(backend.items.single['expiry_date'], day(9));
+    });
+
+    testWidgets('3本のうち1本だけ開けると、残りの期限は変わらない。取り消すと元の1行に戻る', (tester) async {
+      final (backend, _) =
+          await pumpApp(tester, setup: (b) => b.seed('牛乳', unit: '本', quantity: 3, expiry: day(9)));
+      await openEdit(tester, '牛乳');
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('open-one')));
+      await tester.pumpAndSettle();
+      expect([for (final i in backend.items) (i['quantity'], i['expiry_date'])], [(2, day(9)), (1, day(2))]);
+      await tester.tap(find.text('取り消す'));
+      await tester.pumpAndSettle();
+      expect([for (final i in backend.items) (i['quantity'], i['expiry_date'])], [(3, day(9))]);
+    });
+
+    testWidgets('全部開けたら1行のまま縮む。「キャンセル」なら何もしない', (tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('ちくわ', unit: '本', quantity: 4));
+      await openEdit(tester, 'ちくわ');
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('キャンセル'));
+      await tester.pumpAndSettle();
+      expect(backend.items.single['expiry_date'], isNull);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('open-all')));
+      await tester.pumpAndSettle();
+      expect(backend.items.single['quantity'], 4);
+      expect(backend.items.single['expiry_date'], day(2));
+    });
+
+    testWidgets('開いているあいだに家族が使った分を戻さない', (tester) async {
+      final (backend, _) =
+          await pumpApp(tester, setup: (b) => b.seed('牛乳', unit: '本', quantity: 3, expiry: day(9)));
+      await openEdit(tester, '牛乳');
+      backend.items.single['quantity'] = 2;
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('open-one')));
+      await tester.pumpAndSettle();
+      expect([for (final i in backend.items) i['quantity']], [1, 1]);
+    });
+
+    testWidgets('開いているあいだに使い切られていたら、作り直さずに知らせる', (tester) async {
+      final (backend, _) =
+          await pumpApp(tester, setup: (b) => b.seed('牛乳', unit: '本', expiry: day(9)));
+      await openEdit(tester, '牛乳');
+      backend.items.clear();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('もう在庫にありません'), findsOneWidget);
+      expect(backend.items, isEmpty);
+    });
+
+    testWidgets('1本だけ分ける途中で断られたら、分けた行を残さない', (tester) async {
+      final (backend, _) =
+          await pumpApp(tester, setup: (b) => b.seed('牛乳', unit: '本', quantity: 3, expiry: day(9)));
+      backend.refuse.add('POST /api/items/:id/consume');
+      await openEdit(tester, '牛乳');
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('open-one')));
+      await tester.pumpAndSettle();
+      expect(backend.items.single['quantity'], 3);
+      expect(backend.items.single['expiry_date'], day(9));
+      expect(find.text('断られました'), findsOneWidget);
+    });
+
+    testWidgets('保存していない変更があるときは、消さずに先に保存するように言う', (tester) async {
+      final (backend, _) =
+          await pumpApp(tester, setup: (b) => b.seed('牛乳', unit: '本', expiry: day(9)));
+      await openEdit(tester, '牛乳');
+      await tester.enterText(find.widgetWithText(TextFormField, '名前'), '低温殺菌牛乳');
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('先に「保存」'), findsOneWidget);
+      expect(find.text('低温殺菌牛乳'), findsOneWidget);
+      expect(backend.items.single['expiry_date'], day(9));
+    });
+
+    testWidgets('目安がない物・追加画面には出さない', (tester) async {
+      await pumpApp(tester, setup: (b) => b.seed('りんご', expiry: day(20)));
+      await openEdit(tester, 'りんご');
+      expect(button, findsNothing);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('追加'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextFormField, '名前'), '牛乳');
+      await tester.pumpAndSettle();
+      expect(button, findsNothing);
+    });
+
+    testWidgets('幅360px・文字2倍でも、はみ出さずに押せる', (tester) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      final (backend, _) =
+          await pumpApp(tester, setup: (b) => b.seed('牛乳', unit: '本', quantity: 2, expiry: day(9)));
+      await openEdit(tester, '牛乳');
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('open-one')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(backend.items, hasLength(2));
     });
   });
 
