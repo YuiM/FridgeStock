@@ -102,10 +102,24 @@ cat > "$AGENTS/com.fridgestock.backup.plist" <<PLIST
 </plist>
 PLIST
 
-for label in com.fridgestock.server com.fridgestock.backup; do
+# launchd に登録し直す。bootout はサーバーが止まりきる前に返ることがあり、その間の登録は
+# 「Bootstrap failed: 5」で断られる（F-049）。登録が消えるのを待ち、断られても間を空けてやり直す
+register() {
+  local label="$1"
   launchctl bootout "gui/$UID_NUM/$label" 2>/dev/null || true
-  launchctl bootstrap "gui/$UID_NUM" "$AGENTS/$label.plist"
-done
+  for _ in $(seq 1 60); do
+    launchctl print "gui/$UID_NUM/$label" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+  for _ in 1 2 3 4 5; do
+    launchctl bootstrap "gui/$UID_NUM" "$AGENTS/$label.plist" && return 0
+    sleep 2
+  done
+  echo "launchd に登録できません（$label）" >&2
+  return 1
+}
+register com.fridgestock.server
+register com.fridgestock.backup
 
 echo "==> 起動を確認"
 for _ in $(seq 1 20); do
