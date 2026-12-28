@@ -562,9 +562,9 @@ class _HomeScreenState extends State<HomeScreen> {
             key: ValueKey(item.id),
             item: item,
             today: today,
-            onTap: () => _openForm(item),
-            onConsume: () => _consume(item),
-            onDiscard: () => _discard(item),
+            onTap: store.unsure ? null : () => _openForm(item),
+            onConsume: store.unsure ? null : () => _consume(item),
+            onDiscard: store.unsure ? null : () => _discard(item),
           );
         },
       ),

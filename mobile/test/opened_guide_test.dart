@@ -51,6 +51,52 @@ void main() {
     expect(openedExpiry(item('牛乳', quantity: 0), now), isNull);
   });
 
+  test('材料の名前が入っているだけの料理には出さない（どの品でも）', () {
+    const dishes = [
+      'ハンバーグ', 'タッカルビ', '鍋', 'チャーハン', 'スープ', 'グラタン', '炒め', '和え', 'サラダ', '煮', '焼き', 'カツ',
+      '丼', 'パン', 'ピザ', 'トースト', 'サンド', 'ケーキ', 'プリン', 'ゼリー', 'アイス', 'カレー', 'うどん', '味', 'の唐揚げ',
+    ];
+    final wrong = [
+      for (final g in FoodGuide.all.where((g) => openedDays.containsKey(g.name)))
+        for (final n in g.names)
+          for (final d in dishes)
+            if (openedDaysFor('$n$d') != null) '$n$d',
+    ];
+    expect(wrong, isEmpty);
+  });
+
+  test('ほかの食材と組み合わせた名前に、4日以上の長い目安を出さない', () {
+    const known = {'大根キムチ', '白菜キムチ', 'きゅうりキムチ'};
+    final wrong = <String>[];
+    for (final a in FoodGuide.all) {
+      for (final an in a.names) {
+        for (final b in FoodGuide.all.where((g) => openedDays.containsKey(g.name))) {
+          for (final bn in b.names) {
+            final days = openedDaysFor('$an$bn');
+            if (days == null || days <= 3 || known.contains('$an$bn')) continue;
+            // 「お漬物」のように、つなげた名前がたまたま同じ物になるときは別
+            if (FoodGuide.all.any((g) => g.names.contains('$an$bn'))) continue;
+            wrong.add('$an$bn $days');
+          }
+        }
+      }
+    }
+    expect(wrong, isEmpty);
+  });
+
+  test('よくある名前', () {
+    const cases = <String, int?>{
+      'チーズ': 5, 'ベビーチーズ': 5, 'スライスチーズ 7枚入り': 5, 'モッツァレラチーズ': null, 'チーズハンバーグ': null,
+      'キムチ': 7, '白菜キムチ': 7, '豚キムチ': null, 'キムチ鍋': null, 'キムチチャーハン': null,
+      '牛乳 900ml': 2, '低脂肪牛乳': 2, 'ヨーグルト（無糖）': 3, 'ロースハム': 3, '絹豆腐': 1,
+      '牛乳プリン': null, 'ハムサンド': null, 'ハムカツ': null, '豆腐ハンバーグ': null, 'ヨーグルトケーキ': null,
+      '高野豆腐': null, 'スキムミルク': null, 'コーヒーゼリー': null,
+    };
+    for (final MapEntry(key: name, value: days) in cases.entries) {
+      expect(openedDaysFor(name), days, reason: name);
+    }
+  });
+
   test('いくつ開けたかを聞くのは、1つずつ開ける物が2つ以上のときだけ', () {
     expect(canOpenOne(item('牛乳', quantity: 2)), isTrue);
     expect(canOpenOne(item('牛乳')), isFalse);

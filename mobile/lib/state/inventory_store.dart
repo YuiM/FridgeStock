@@ -52,6 +52,10 @@ class InventoryStore extends ChangeNotifier {
   /// ふつうの読み直しでは立てず、一覧を出したままにする（押すたびに画面がちらつかないように）
   bool hideList = false;
 
+  /// 在庫を変える操作の返事が届かず、読み直しもまだできていない（F-050）。
+  /// 圏外の店でも「家にある？」に答えられるように一覧は残すが、数量が古いかもしれないので「使った」などは押せなくする
+  bool unsure = false;
+
   int _requestId = 0;
 
   /// 家族のほかの端末の変更を取りに行く読み直し（F-033）が走っているか
@@ -101,10 +105,11 @@ class InventoryStore extends ChangeNotifier {
       for (final i in all) i.signature,
       '${s.total}/${s.expired}/${s.expiringSoon}',
     ].join('\n');
-    final changed = signature != _loadedSignature || error != null || stale || hideList;
+    final changed = signature != _loadedSignature || error != null || stale || hideList || unsure;
     _loadedSignature = signature;
     loadedAt = DateTime.now();
     stale = false;
+    unsure = false;
     _outdated = false;
     hideList = false;
     this.all = all;
@@ -183,6 +188,7 @@ class InventoryStore extends ChangeNotifier {
     _loadedSignature = null;
     loadedAt = null;
     stale = false;
+    unsure = false;
     _outdated = false;
     hideList = false;
     locationFilter = null;
@@ -220,14 +226,17 @@ class InventoryStore extends ChangeNotifier {
   }
 
   /// 在庫を変える操作を送る。返事が届かなかったときは、サーバーには届いているかもしれないので、
-  /// 変える前の数量を残さず読み直す（もう一度押して二重に減らさないように。F-050）
-  Future<T> _change<T>(Future<T> Function() send) async {
+  /// 読み直して、いまの数量を出す（もう一度押して二重に減らさないように。F-050）。
+  /// [unsureMessage] は、もう一度押すと数がずれる操作のときの案内
+  Future<T> _change<T>(Future<T> Function() send, {String? unsureMessage}) async {
     try {
       return await send();
     } on ApiException catch (e) {
       if (!e.noReply) rethrow;
-      await refresh();
-      if (error != null) rethrow; // 読み直しもできない。一覧の代わりに「再読み込み」が出ている
+      unsure = true;
+      await refresh(keepOnFailure: true);
+      if (unsureMessage != null) throw ApiException(unsureMessage);
+      if (unsure || error != null) rethrow; // 読み直しもできない。画面に「再読み込み」が出ている
       throw ApiException('返事がなく、記録できたか分かりません。一覧で確かめてから、もう一度押してください');
     }
   }
@@ -392,9 +401,13 @@ class InventoryStore extends ChangeNotifier {
     final OpenOutcome outcome;
     if (onlyOne && before.quantity > 1) {
       // 先に分けた行を作る（途中で切れても、家にある物が一覧から消えないように）
-      final opened = await _change(() => api.createItem(_copyOf(before, quantity: 1, expiryDate: expiry)));
+      final message = _splitUnsure(before, before.quantity);
+      final opened = await _change(
+        () => api.createItem(_copyOf(before, quantity: 1, expiryDate: expiry)),
+        unsureMessage: message,
+      );
       try {
-        await _change(() => api.consumeItem(before.id, 1));
+        await _change(() => api.consumeItem(before.id, 1), unsureMessage: message);
       } on ApiException catch (e) {
         // はっきり断られたときだけ、作った行を片付ける。届いたか分からないときは残し、一覧で確かめてもらう
         if (!e.noReply) {
@@ -416,15 +429,35 @@ class InventoryStore extends ChangeNotifier {
     return outcome;
   }
 
-  /// [open] を取り消す
+  /// 2回に分けて送る途中で返事が切れたときの案内。もう一度押すと数がずれるので、合計を見て直してもらう
+  static String _splitUnsure(Item item, double total) =>
+      '返事が途中で切れました。「${item.name}」は合わせて${formatQuantity(total)}${item.unit}のはずです。'
+      '一覧の合計がちがうときは、行を押して数量を直してください';
+
+  /// [open] を取り消す。1つだけ分けたときは、いまの在庫を読んでから戻す
+  /// （その間に家族が使った分を戻さないように）
   Future<void> undoOpen(OpenOutcome o) async {
     final splitId = o.splitId;
     if (splitId == null) {
       await _change(() => api.setExpiry(o.before.id, o.before.expiryDate));
     } else {
-      // 先に数を戻す（途中で切れても、家にある物が一覧から消えないように）
-      await _change(() => api.setQuantity(o.before.id, o.before.quantity));
-      await _change(() => api.deleteItem(splitId));
+      final now = await api.fetchItems();
+      final opened = now.where((i) => i.id == splitId).firstOrNull;
+      final rest = now.where((i) => i.id == o.before.id).firstOrNull;
+      if (opened == null) {
+        await refresh();
+        throw ApiException('開けた「${o.before.name}」はもう在庫にないので、取り消しませんでした', statusCode: 409);
+      }
+      if (rest == null) {
+        // 残りは家族が使い切った。開けた行の期限だけを戻す
+        await _change(() => api.setExpiry(splitId, o.before.expiryDate));
+      } else {
+        // 先に数を戻す（途中で切れても、家にある物が一覧から消えないように）
+        final total = rest.quantity + opened.quantity;
+        final message = _splitUnsure(o.before, total);
+        await _change(() => api.setQuantity(rest.id, total), unsureMessage: message);
+        await _change(() => api.deleteItem(splitId), unsureMessage: message);
+      }
     }
     await refresh();
   }

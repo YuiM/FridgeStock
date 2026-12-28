@@ -20,15 +20,42 @@ const openedDays = <String, int>{
 };
 
 /// 名前は飲み物・豆腐などで終わる・含むが、乾いた物なので開けてもすぐには傷まない
-const _dry = ['の素', 'のもと', '粉末', '粉みるく', 'こーひー豆', 'こーひーまめ', 'いんすたんと', '茶葉', '茶ぱっく', '茶漬', 'てぃーばっぐ'];
+const _dry = ['の素', 'のもと', '粉末', '粉みるく', 'こーひー豆', 'こーひーまめ', 'いんすたんと', '茶葉', '茶ぱっく', '茶漬', 'すきむ', '高野', 'てぃーばっぐ'];
+
+/// 目安が長め（4日以上）の物は、名前の前に付いてよい言葉を決めておく。
+/// 「豚キムチ」のような料理や、「モッツァレラチーズ」のような傷みやすい物に、長い日数を出さないため
+const _knownPrefixes = {
+  'チーズ': ['ベビー', 'プロセス', 'カマンベール', 'チェダー', 'ゴーダ', 'スモーク', '6P'],
+  'キムチ': ['白菜', '大根', 'きゅうり'],
+};
+
+/// 名前の後ろの「（無糖）」「900ml」「4枚入り」
+final _sizeSuffix = RegExp(r'(\(.*\)|[0-9.]+(ml|l|g|kg|枚|本|個|袋|丁|ぱっく)(入り?)?)$');
+
+/// 開けてから食べきる目安の日数。名前がその物（で終わる）ときだけ。
+/// 「チーズハンバーグ」「キムチ鍋」のように途中に入っているだけの料理や、迷う名前は null
+int? openedDaysFor(String itemName) {
+  final name = normalizeFoodName(itemName).replaceFirst(_sizeSuffix, '');
+  if (_dry.any(name.contains)) return null;
+  final guide = FoodGuide.estimate(name);
+  final days = openedDays[guide?.name];
+  if (guide == null || days == null) return null;
+  final keys = guide.names.map(normalizeFoodName).where(name.endsWith).toList()
+    ..sort((a, b) => b.length.compareTo(a.length));
+  if (keys.isEmpty) return null;
+  final prefix = name.substring(0, name.length - keys.first.length);
+  if (days > 3 && prefix.isNotEmpty) {
+    final known = _knownPrefixes[guide.name] ?? const <String>[];
+    if (!known.map(normalizeFoodName).contains(prefix)) return null;
+  }
+  return days;
+}
 
 /// 「開けた」にしたときの新しい期限。
 /// 開けても期限が変わらない物（目安がない・もう期限のほうが早い・冷凍庫にある）は null
 DateTime? openedExpiry(Item item, DateTime now) {
   if (item.quantity <= 0 || item.location == StorageLocation.freezer) return null;
-  final name = normalizeFoodName(item.name);
-  if (_dry.any(name.contains)) return null;
-  final days = openedDays[FoodGuide.estimate(item.name)?.name];
+  final days = openedDaysFor(item.name);
   if (days == null) return null;
   final until = DateTime(now.year, now.month, now.day + days);
   final expiry = item.expiryDate;

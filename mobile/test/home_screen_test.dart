@@ -988,15 +988,48 @@ void main() {
       expect(find.textContaining('記録できたか分かりません'), findsOneWidget);
     });
 
-    testWidgets('読み直しもできなければ、変える前の数量を出さず、再読み込みで確かめられる', (tester) async {
+    testWidgets('読み直しもできなければ、一覧は残すが「使った」を押せなくし、検索には答え続ける', (tester) async {
       final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('牛乳', quantity: 3));
       backend.loseReply.addAll({'POST /api/items/:id/consume', 'GET /api/items'});
       await tester.tap(findConsume());
       await tester.pumpAndSettle();
-      expect(find.byType(ItemTile), findsNothing);
+      expect(backend.items.single['quantity'], 2);
+      expect(find.byKey(const ValueKey('stale-note')), findsOneWidget);
+      // もう一度押しても、行を押しても、何も送らない・開かない
+      await tester.tap(findConsume());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('牛乳'));
+      await tester.pumpAndSettle();
+      expect(backend.items.single['quantity'], 2);
+      expect(find.text('食材を編集'), findsNothing);
+      await search(tester, 'ぎゅうにゅう');
+      expect(find.text('家にあります'), findsOneWidget);
+      expect(find.byKey(const ValueKey('stale-note')), findsOneWidget);
+      await tester.tap(findConsume());
+      await tester.pumpAndSettle();
+      expect(backend.items.single['quantity'], 2);
+
       backend.loseReply.clear();
       await tester.tap(find.text('再読み込み'));
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('stale-note')), findsNothing);
+      await tester.tap(findConsume());
+      await tester.pumpAndSettle();
+      expect(backend.items.single['quantity'], 1);
+    });
+
+    testWidgets('読み直しの返事を待つあいだも「使った」を押せない', (tester) async {
+      final (backend, _) = await pumpApp(tester, setup: (b) => b.seed('牛乳', quantity: 3));
+      backend
+        ..loseReply.add('POST /api/items/:id/consume')
+        ..delayAfterConsume = const Duration(seconds: 3);
+      await tester.tap(findConsume());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(findConsume());
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(backend.items.single['quantity'], 2);
       expect(find.textContaining('2個'), findsOneWidget);
     });
   });
@@ -1093,6 +1126,61 @@ void main() {
       expect(backend.items.single['quantity'], 3);
       expect(backend.items.single['expiry_date'], day(9));
       expect(find.text('断られました'), findsOneWidget);
+    });
+
+    Future<FakeBackend> openOne(WidgetTester tester, {Set<String> lose = const {}}) async {
+      final (backend, _) =
+          await pumpApp(tester, setup: (b) => b.seed('牛乳', unit: '本', quantity: 3, expiry: day(9)));
+      await openEdit(tester, '牛乳');
+      backend.loseReply.addAll(lose);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('open-one')));
+      await tester.pumpAndSettle();
+      return backend;
+    }
+
+    for (final op in ['POST /api/items', 'POST /api/items/:id/consume']) {
+      testWidgets('1本だけ分ける途中（$op）で返事が切れたら、もう一度押させず、合計を見て直すように言う', (tester) async {
+        final backend = await openOne(tester, lose: {op});
+        expect([for (final i in backend.items) i['quantity']], op.endsWith('consume') ? [2, 1] : [3, 1]);
+        expect(find.textContaining('合わせて3本のはずです'), findsOneWidget);
+        expect(find.textContaining('もう一度押して'), findsNothing);
+      });
+    }
+
+    testWidgets('取り消すまでに家族が残りを1本使っていたら、その分は戻さない', (tester) async {
+      final backend = await openOne(tester);
+      backend.items.first['quantity'] = 1;
+      await tester.tap(find.text('取り消す'));
+      await tester.pumpAndSettle();
+      expect([for (final i in backend.items) (i['quantity'], i['expiry_date'])], [(2, day(9))]);
+    });
+
+    testWidgets('取り消すまでに開けた1本が使い切られていたら、数を変えずに知らせる', (tester) async {
+      final backend = await openOne(tester);
+      backend.items.removeLast();
+      await tester.tap(find.text('取り消す'));
+      await tester.pumpAndSettle();
+      expect([for (final i in backend.items) (i['quantity'], i['expiry_date'])], [(2, day(9))]);
+      expect(find.textContaining('取り消しませんでした'), findsOneWidget);
+    });
+
+    testWidgets('取り消すまでに残りが使い切られていたら、開けた1本の期限だけ戻す', (tester) async {
+      final backend = await openOne(tester);
+      backend.items.removeAt(0);
+      await tester.tap(find.text('取り消す'));
+      await tester.pumpAndSettle();
+      expect([for (final i in backend.items) (i['quantity'], i['expiry_date'])], [(1, day(9))]);
+    });
+
+    testWidgets('取り消す途中で返事が切れても、正しい合計を知らせる', (tester) async {
+      final backend = await openOne(tester);
+      backend.loseReply.add('PATCH /api/items/:id');
+      await tester.tap(find.text('取り消す'));
+      await tester.pumpAndSettle();
+      expect([for (final i in backend.items) i['quantity']], [3, 1]);
+      expect(find.textContaining('合わせて3本のはずです'), findsOneWidget);
     });
 
     testWidgets('保存していない変更があるときは、消さずに先に保存するように言う', (tester) async {
