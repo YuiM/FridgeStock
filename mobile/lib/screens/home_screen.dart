@@ -148,6 +148,8 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     if (result is DiscardRequest && item != null) {
       await _discard(item, amount: result.amount);
+    } else if (result is OpenRequest && item != null) {
+      await _markOpened(item, onlyOne: result.onlyOne);
     } else if (result is BulkAddResult) {
       _showSnack(
         result.message,
@@ -229,6 +231,30 @@ class _HomeScreenState extends State<HomeScreen> {
     } finally {
       if (all) _finishing.remove(item.id);
       _settleGone(row, gone: gone);
+    }
+  }
+
+  /// 開けた（F-043）。期限を、開けてからの目安まで縮める
+  Future<void> _markOpened(Item item, {required bool onlyOne}) async {
+    try {
+      final o = await store.open(item, onlyOne: onlyOne);
+      final what = o.splitId == null ? '「${item.name}」' : '開けた「${item.name}」1${item.unit}';
+      final keep = item.location == StorageLocation.pantry ? '。開けたら冷蔵庫に入れましょう' : '';
+      _showSnack(
+        '$whatの期限を ${o.expiry.month}/${o.expiry.day} にしました$keep',
+        action: SnackBarAction(label: '取り消す', onPressed: () => _undoOpened(o)),
+      );
+    } on ApiException catch (e) {
+      _showSnack(e.message);
+    }
+  }
+
+  Future<void> _undoOpened(OpenOutcome o) async {
+    try {
+      await store.undoOpen(o);
+      _showSnack('「${o.before.name}」の期限を元に戻しました');
+    } on ApiException catch (e) {
+      _showSnack(e.message);
     }
   }
 
@@ -536,9 +562,9 @@ class _HomeScreenState extends State<HomeScreen> {
             key: ValueKey(item.id),
             item: item,
             today: today,
-            onTap: () => _openForm(item),
-            onConsume: () => _consume(item),
-            onDiscard: () => _discard(item),
+            onTap: store.unsure ? null : () => _openForm(item),
+            onConsume: store.unsure ? null : () => _consume(item),
+            onDiscard: store.unsure ? null : () => _discard(item),
           );
         },
       ),

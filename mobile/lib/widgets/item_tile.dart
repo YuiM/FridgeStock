@@ -28,8 +28,10 @@ class ItemTile extends StatelessWidget {
 
   final Item item;
   final DateTime today;
-  final VoidCallback onTap;
-  final VoidCallback onConsume;
+
+  /// null なら押せない（数量が古いかもしれないとき。[onConsume]・[onDiscard] も同じ。F-050）
+  final VoidCallback? onTap;
+  final VoidCallback? onConsume;
 
   /// 「捨てた」（F-004）。期限切れの物だけ行に出す（ほかは編集画面から）
   final VoidCallback? onDiscard;
@@ -51,7 +53,7 @@ class _RowBody extends StatelessWidget {
 
   final Item item;
   final DateTime today;
-  final VoidCallback onConsume;
+  final VoidCallback? onConsume;
   final VoidCallback? onDiscard;
 
   /// 「あと3日　1パック　野菜室」。今日までと期限なしは札と同じになるので言わない
@@ -77,13 +79,13 @@ class _RowBody extends StatelessWidget {
       ],
     );
     final buttons = [
-      if (onDiscard != null && expired)
+      if (expired)
         _RowButton(
           key: ValueKey('discard-${item.id}'),
           label: '捨てた',
           itemName: item.name,
           color: ShelfColors.of(context).expired,
-          onPressed: onDiscard!,
+          onPressed: onDiscard,
         ),
       _RowButton(
         key: ValueKey('consume-${item.id}'),
@@ -128,14 +130,14 @@ class _RowButton extends StatelessWidget {
   final String label;
   final String itemName;
   final Color color;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
     return OutlinedButton(
       style: OutlinedButton.styleFrom(
         foregroundColor: color,
-        side: BorderSide(color: color, width: 1.5),
+        side: BorderSide(color: onPressed == null ? ShelfColors.of(context).edge : color, width: 1.5),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         padding: const EdgeInsets.symmetric(horizontal: 12),
         minimumSize: const Size(72, 48),

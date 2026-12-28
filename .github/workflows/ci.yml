@@ -24,6 +24,8 @@ jobs:
       - run: rustup update stable && rustup default stable && rustup component add clippy
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
+      # 家族用サーバーの入れ替え（偽の launchctl で。F-049）
+      - run: ../deploy/home-mac/test-install.sh
 
   web:
     name: web (lint / test)
