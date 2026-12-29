@@ -2,9 +2,12 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/api_client.dart';
+import '../models/activity.dart';
+import '../models/item.dart' show DiscardSummary;
 import '../state/session_store.dart';
+import '../widgets/activity_panel.dart';
 
-/// 家族の情報: 招待コードの共有・作り直し、この端末で抜ける
+/// 家族の情報: この7日の記録、招待コードの共有・作り直し、この端末で抜ける
 class HouseholdScreen extends StatefulWidget {
   const HouseholdScreen({super.key, required this.session});
 
@@ -18,11 +21,31 @@ class _HouseholdScreenState extends State<HouseholdScreen> {
   SessionStore get session => widget.session;
   bool _busy = false;
 
+  /// この7日の記録（F-024）。読み込み中は null
+  ({Activity activity, DiscardSummary? discards})? _record;
+
+  /// 記録を読めなかった
+  bool _recordFailed = false;
+
   @override
   void initState() {
     super.initState();
     // 参加端末数などを最新に
     session.refreshHousehold().catchError((_) {});
+    _loadRecord();
+  }
+
+  Future<void> _loadRecord() async {
+    if (_recordFailed) setState(() => _recordFailed = false);
+    try {
+      // 捨てた物の内訳だけ読めなくても、記録は出す
+      final discards = session.api.fetchDiscardSummary().then<DiscardSummary?>((d) => d, onError: (_) => null);
+      final activity = await session.api.fetchActivity();
+      final record = (activity: activity, discards: await discards);
+      if (mounted) setState(() => _record = record);
+    } on Exception {
+      if (mounted) setState(() => _recordFailed = true);
+    }
   }
 
   Future<void> _run(Future<void> Function() action, {String? done}) async {
@@ -96,7 +119,8 @@ class _HouseholdScreenState extends State<HouseholdScreen> {
           final hh = session.household;
           if (hh == null) return const Center(child: CircularProgressIndicator());
           return ListView(
-            padding: const EdgeInsets.all(16),
+            // 下の余白は、お知らせに「この端末で家族から抜ける」が隠れないため（F-040 と同じ）
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.textScalerOf(context).scale(72)),
             children: [
               Text(hh.name, style: textTheme.headlineSmall),
               const SizedBox(height: 4),
@@ -110,13 +134,18 @@ class _HouseholdScreenState extends State<HouseholdScreen> {
                     children: [
                       Text('招待コード', style: textTheme.labelLarge),
                       const SizedBox(height: 8),
-                      SelectableText(
-                        hh.inviteCode,
-                        key: const ValueKey('invite-code'),
-                        style: textTheme.displaySmall?.copyWith(
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 4,
-                          color: scheme.primary,
+                      // 文字を大きくしていても、コードは途中で折らずに1行で見せる（F-055）
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: SelectableText(
+                          hh.inviteCode,
+                          key: const ValueKey('invite-code'),
+                          maxLines: 1,
+                          style: textTheme.displaySmall?.copyWith(
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 4,
+                            color: scheme.primary,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 8),
@@ -135,6 +164,25 @@ class _HouseholdScreenState extends State<HouseholdScreen> {
                   ),
                 ),
               ),
+              const SizedBox(height: 24),
+              if (_record case final r?)
+                ActivityPanel(activity: r.activity, discards: r.discards)
+              else if (_recordFailed)
+                Wrap(
+                  key: const ValueKey('activity-failed'),
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text('この7日の記録を読み込めませんでした。'),
+                    TextButton(
+                      style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                      onPressed: _loadRecord,
+                      child: const Text('再読み込み'),
+                    ),
+                  ],
+                )
+              else
+                const LinearProgressIndicator(),
               const SizedBox(height: 24),
               ListTile(
                 leading: const Icon(Icons.refresh),

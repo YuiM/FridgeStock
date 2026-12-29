@@ -48,6 +48,16 @@ class FakeBackend {
   /// 捨てた記録（F-004）。null にすると捨てた物の API がない古いサーバーを真似る
   List<Map<String, dynamic>>? discards = [];
 
+  /// この7日の記録（F-024）。null にすると読めない
+  Map<String, dynamic>? activity = {
+    'days': 7,
+    'today': '2026-12-29',
+    'active_days': <String>[],
+    'added': 0,
+    'discarded': 0,
+    'discarded_before': 0,
+  };
+
   /// 有効なトークン（家族参加済みの端末）
   final tokens = <String>{};
   String inviteCode = 'ABCD-EFGH';
@@ -162,6 +172,7 @@ class FakeBackend {
           discards!.removeWhere((d) => d['id'] == delDiscard.group(1));
           return http.Response('', 204);
         }
+        if (req.method == 'GET' && path == '/api/activity' && activity != null) return _json(activity!);
         if (req.method == 'GET' && path == '/api/discards/summary' && discards != null) {
           final byName = <String, List<Map<String, dynamic>>>{};
           for (final d in discards!) {
@@ -618,7 +629,7 @@ void main() {
   group('捨てた（F-004）', () {
     String daysFromToday(int d) => formatDate(DateTime.now().add(Duration(days: d)));
 
-    testWidgets('期限切れの行の「捨てた」で在庫から消え、ホームに「この30日で捨てた物」が出て、取り消せる',
+    testWidgets('期限切れの行の「捨てた」で在庫から消え、家族の画面に「この30日で捨てた物」が出て、取り消せる',
         (tester) async {
       final (backend, _) = await pumpApp(tester, setup: (b) {
         b.seed('牛乳', quantity: 2, expiry: daysFromToday(-2));
@@ -634,11 +645,9 @@ void main() {
       expect(backend.items.map((i) => i['name']), ['卵']);
       expect(backend.discards!.single['name'], '牛乳');
       expect(find.text('「牛乳」を捨てた物に記録しました（2個）'), findsOneWidget);
-      // 集計の行は一覧の下に出るので、下の行はずれない（F-035）
       expect(tester.getCenter(find.text('卵')).dy, eggY);
-      await tester.pump(goneRowHold);
-      await tester.pump();
-      expect(find.text('この30日で捨てた物：1回（牛乳）'), findsOneWidget);
+      // ホームには出さず、家族の画面で見せる（F-045 段階4②）
+      expect(find.byKey(const ValueKey('discard-summary')), findsNothing);
 
       await tester.tap(find.text('取り消す'));
       await tester.pumpAndSettle();
@@ -646,7 +655,6 @@ void main() {
       final milk = backend.items.firstWhere((i) => i['name'] == '牛乳');
       expect(milk['quantity'], 2);
       expect(milk['expiry_date'], daysFromToday(-2));
-      expect(find.byKey(const ValueKey('discard-summary')), findsNothing);
     });
 
     testWidgets('期限前でも編集画面の「捨てた」で記録できる', (tester) async {
@@ -664,8 +672,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(backend.items, isEmpty);
       expect(backend.discards!.single['name'], '豆腐');
-      await tester.pump(goneRowHold);
-      await tester.pump();
+
+      await tester.tap(find.byTooltip('家族'));
+      await tester.pumpAndSettle();
       expect(find.text('この30日で捨てた物：1回（豆腐）'), findsOneWidget);
     });
 
@@ -792,13 +801,25 @@ void main() {
       expect(find.text('「牛乳」を追加しました'), findsOneWidget);
     });
 
-    testWidgets('知らない名前では「完了」で追加せず、次の項目へ進む', (tester) async {
+    testWidgets('知らない名前では「完了」で追加せず、キーボードを閉じて、名前の下の「追加」で入る（F-044）', (tester) async {
       final backend = await openForm(tester);
+      expect(find.byKey(const ValueKey('no-guess-hint')), findsNothing);
       await tester.enterText(find.widgetWithText(TextFormField, '名前'), '謎の食材');
-      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(backend.items, isEmpty);
       expect(find.text('食材を追加'), findsOneWidget);
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(find.text('目安はありません。いまの内容：1個・冷蔵・期限なし'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('1増やす'));
+      await tester.pumpAndSettle();
+      expect(find.text('目安はありません。いまの内容：2個・冷蔵・期限なし'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('guess-add')));
+      await tester.pumpAndSettle();
+      expect(backend.items.single['name'], '謎の食材');
+      expect(backend.items.single['quantity'], 2);
+      expect(backend.items.single['expiry_date'], null);
     });
 
     testWidgets('自分で変えた項目は、名前を打ち直しても上書きしない', (tester) async {

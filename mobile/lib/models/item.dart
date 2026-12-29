@@ -204,7 +204,7 @@ class DiscardSummary {
         for (final t in top) '${t.name}/${t.times}/${t.quantity}/${t.unit}/${t.lastDiscardedAt?.toIso8601String()}',
       ].join('\u0000');
 
-  /// ホームに出す1行。捨てていなければ null
+  /// 家族の画面に出す1行。捨てていなければ null
   String? get label {
     if (count == 0) return null;
     final names = top.map((t) => t.times > 1 ? '${t.name} ×${t.times}' : t.name).join('・');

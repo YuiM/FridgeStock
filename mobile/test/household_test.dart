@@ -89,6 +89,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('WXYZ-2345'), findsOneWidget);
 
+    // お知らせが出たままでも、下まで送れば「抜ける」が押せる
+    expect(find.text('新しい招待コードを発行しました'), findsOneWidget);
+    await tester.drag(find.byType(ListView), const Offset(0, -800));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('この端末で家族から抜ける'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, '抜ける'));
@@ -97,6 +101,69 @@ void main() {
     expect(find.text('招待コードで参加'), findsOneWidget);
     expect(storage.token, isNull);
     expect(backend.tokens, isEmpty);
+  });
+
+  testWidgets('家族画面に、この7日の記録が出る（F-024）', (tester) async {
+    await pumpApp(tester, setup: (b) {
+      b.activity = {
+        'days': 7,
+        'today': '2027-01-02',
+        'active_days': ['2026-12-27', '2026-12-31', '2027-01-02'],
+        'added': 5,
+        'discarded': 1,
+        'discarded_before': 3,
+      };
+    });
+    await tester.tap(find.byTooltip('家族'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('この7日の記録'), findsOneWidget);
+    // 年をまたいでも7日分（12/27〜1/2）が並び、記録のある日だけに印が付く
+    for (final day in ['active-12-27', 'quiet-12-28', 'quiet-12-30', 'active-12-31', 'quiet-1-1', 'active-1-2']) {
+      expect(find.byKey(ValueKey(day)), findsOneWidget, reason: day);
+    }
+    expect(find.text('追加した物：5品'), findsOneWidget);
+    expect(find.text('捨てた物：1回（その前の7日は3回）'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('記録のある日：2026/12/27(日)、2026/12/31(木)、2027/1/2(土)'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('記録がまだない・読めないときも、招待コードは使える（F-024）', (tester) async {
+    final (backend, _) = await pumpApp(tester, setup: (b) => b.activity = null);
+    await tester.tap(find.byTooltip('家族'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('activity-failed')), findsOneWidget);
+    expect(find.text('ABCD-EFGH'), findsOneWidget);
+
+    backend.activity = FakeBackend().activity;
+    await tester.tap(find.text('再読み込み'));
+    await tester.pumpAndSettle();
+    expect(find.text('まだありません。食材を追加すると、その日に印が付きます。'), findsOneWidget);
+    expect(find.byKey(const ValueKey('activity-failed')), findsNothing);
+  });
+
+  testWidgets('幅360px・文字2倍でも、この7日の記録がはみ出さない（F-024）', (tester) async {
+    tester.view.physicalSize = const Size(360, 1600);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpApp(tester, setup: (b) => b.activity = {...b.activity!, 'active_days': ['2026-12-29'], 'added': 12});
+    await tester.tap(find.byTooltip('家族'));
+    await tester.pumpAndSettle();
+    expect(find.text('追加した物：12品'), findsOneWidget);
+    // 「今日」の印だけ高さがずれない
+    expect(
+      tester.getCenter(find.byKey(const ValueKey('active-12-29'))).dy,
+      tester.getCenter(find.byKey(const ValueKey('quiet-12-28'))).dy,
+    );
+    // 招待コードは1行のまま、カードの幅に収まる（F-055）
+    final code = tester.getRect(find.byKey(const ValueKey('invite-code')));
+    expect(code.width, lessThanOrEqualTo(360 - 64));
+    expect(code.height, lessThan(80));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('参加が取り消されていたら（401）最初の画面に戻る', (tester) async {

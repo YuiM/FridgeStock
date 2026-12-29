@@ -8,6 +8,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::activity::{self, Activity, ActivityQuery};
 use crate::db;
 use crate::discard::{self, DiscardItem, DiscardOutcome, DiscardSummary};
 use crate::error::{AppError, AppJson, AppResult};
@@ -30,6 +31,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/discards/summary", get(discard_summary))
         .route("/api/discards/{id}", axum::routing::delete(delete_discard))
         .route("/api/summary", get(summary))
+        // この N 日の記録（F-024）
+        .route("/api/activity", get(get_activity))
         // よく買う物（家族で共有）
         .route(
             "/api/quick-adds",
@@ -133,6 +136,15 @@ async fn discard_summary(
     Query(q): Query<discard::SummaryQuery>,
 ) -> AppResult<Json<DiscardSummary>> {
     Ok(Json(discard::summary(&state.pool, &hh.id, q.days.unwrap_or(30), q.limit.unwrap_or(discard::TOP_NAMES)).await?))
+}
+
+/// この N 日（既定 7 日）に記録のあった日と、追加・捨てた数
+async fn get_activity(
+    State(state): State<AppState>,
+    hh: CurrentHousehold,
+    Query(q): Query<ActivityQuery>,
+) -> AppResult<Json<Activity>> {
+    Ok(Json(activity::activity(&state.pool, &hh.id, q.days.unwrap_or(activity::DEFAULT_DAYS)).await?))
 }
 
 async fn list_quick_adds(

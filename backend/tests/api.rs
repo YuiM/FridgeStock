@@ -891,3 +891,71 @@ async fn discard_summary_returns_amounts_and_honors_limit() {
     let (status, _) = send_as(&app, Some(&hh), Method::GET, "/api/discards/summary?limit=100000", None).await;
     assert_eq!(status, StatusCode::OK);
 }
+
+/// この 7 日の記録（F-024）。日時を過去にずらして確かめるため、DB を直接書き換える
+#[tokio::test]
+async fn activity_counts_days_and_additions_from_existing_records() {
+    let pool = fridgestock_backend::connect("sqlite::memory:", 1).await.expect("db");
+    let app = fridgestock_backend::app(pool.clone());
+    let mine = new_household(&app, "うち").await;
+    let other = new_household(&app, "よそ").await;
+
+    let get = async |token: &str, query: &str| {
+        let (status, body) = send_as(&app, Some(token), Method::GET, &format!("/api/activity{query}"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        body
+    };
+    // d 日前のサーバー時刻の正午
+    let noon = |d: i64| {
+        (Local::now().date_naive() - Duration::days(d))
+            .and_hms_opt(12, 0, 0)
+            .unwrap()
+            .and_local_timezone(Local)
+            .earliest()
+            .unwrap()
+            .to_utc()
+    };
+
+    // 何もないうちは、日も数も空
+    let a = get(&mine, "").await;
+    assert_eq!(a["days"], 7);
+    assert_eq!(a["today"], days_from_today(0));
+    assert_eq!(a["active_days"], json!([]));
+    assert_eq!((a["added"].as_i64(), a["discarded"].as_i64()), (Some(0), Some(0)));
+
+    // よく買う物：牛乳は 6 日前（期間の最初の日）、卵は 7 日前（期間の外）
+    for (name, d) in [("牛乳", 6), ("卵", 7)] {
+        send_as(&app, Some(&mine), Method::POST, "/api/quick-adds", Some(json!({ "name": name }))).await;
+        sqlx::query("UPDATE quick_adds SET last_used = ? WHERE name = ?").bind(noon(d)).bind(name).execute(&pool).await.unwrap();
+    }
+    // 在庫：卵は「使った」の取り消しで今日作り直された物（追加に数えない）。Butter は PC で 3 日前に足した物（数える）
+    for (name, d) in [("卵", 0), ("Butter", 3), ("米", 30)] {
+        send_as(&app, Some(&mine), Method::POST, "/api/items", Some(json!({ "name": name }))).await;
+        sqlx::query("UPDATE items SET created_at = ?, updated_at = ? WHERE name = ?")
+            .bind(noon(d)).bind(noon(d)).bind(name).execute(&pool).await.unwrap();
+    }
+    // 捨てた物：1 日前（この 7 日）・7 日前と 13 日前（その前の 7 日）・14 日前（どちらでもない）
+    for d in [1, 7, 13, 14] {
+        let (_, item) = send_as(&app, Some(&mine), Method::POST, "/api/items", Some(json!({ "name": "豆腐" }))).await;
+        let id = item["id"].as_str().unwrap();
+        let (_, out) = send_as(&app, Some(&mine), Method::POST, &format!("/api/items/{id}/discard"), Some(json!({}))).await;
+        sqlx::query("UPDATE discards SET discarded_at = ? WHERE id = ?")
+            .bind(noon(d)).bind(out["discard"]["id"].as_str().unwrap()).execute(&pool).await.unwrap();
+    }
+
+    let a = get(&mine, "").await;
+    assert_eq!(a["added"], 2, "牛乳と Butter");
+    assert_eq!(a["discarded"], 1);
+    assert_eq!(a["discarded_before"], 2);
+    let days: Vec<String> = [-6, -3, -1, 0].map(days_from_today).to_vec();
+    assert_eq!(a["active_days"], json!(days));
+
+    // 日数の上限・下限は丸める
+    assert_eq!(get(&mine, "?days=9999").await["days"], 31);
+    assert_eq!(get(&mine, "?days=0").await["days"], 1);
+
+    // よその家族には見えない。トークンなしは 401
+    assert_eq!(get(&other, "").await["active_days"], json!([]));
+    let (status, _) = send_as(&app, None, Method::GET, "/api/activity", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

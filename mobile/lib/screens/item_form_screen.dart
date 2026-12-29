@@ -425,6 +425,17 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
     if (result != null && mounted) Navigator.of(context).pop(result);
   }
 
+  /// 名前のすぐ下の「追加」
+  Widget _inlineAdd() => FilledButton.tonal(
+        key: const ValueKey('guess-add'),
+        onPressed: _saving ? null : _save,
+        style: FilledButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          minimumSize: const Size(64, 40),
+        ),
+        child: const Text('追加'),
+      );
+
   void _showError(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
@@ -469,8 +480,9 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
               // よく買う物があるときは、キーボードで候補を隠さない
               autofocus: !_isEdit && (widget.quickAdd?.suggestions().isEmpty ?? true),
               decoration: const InputDecoration(labelText: '名前', hintText: '例: 牛乳'),
-              // 目安が入ったら、キーボードの「完了」でそのまま追加できる（下までスクロールしなくてよい）
-              textInputAction: _guess != null ? TextInputAction.done : TextInputAction.next,
+              // 目安が入ったら、キーボードの「完了」でそのまま追加できる（下までスクロールしなくてよい）。
+              // 目安がなければキーボードを閉じるだけにして、すぐ下の「追加」を見せる（F-044）
+              textInputAction: _isEdit ? TextInputAction.next : TextInputAction.done,
               onFieldSubmitted: (_) {
                 // かなの変換中（「ぎゅうにゅう」を確定する Enter）では追加しない
                 if (_guess != null && !_saving && !_name.value.composing.isValid) _save();
@@ -513,15 +525,26 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                     ),
                     // 目安のままでよければ、下までスクロールせずに追加できる
                     const SizedBox(width: 8),
-                    FilledButton.tonal(
-                      key: const ValueKey('guess-add'),
-                      onPressed: _saving ? null : _save,
-                      style: FilledButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        minimumSize: const Size(64, 40),
+                    _inlineAdd(),
+                  ],
+                ),
+              )
+            // 辞書にも履歴にもない名前でも、下までスクロールせずに追加できる（F-044）
+            else if (!_isEdit && _name.text.trim().isNotEmpty)
+              Padding(
+                key: const ValueKey('no-guess-hint'),
+                padding: const EdgeInsets.only(top: 6, left: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '目安はありません。いまの内容：${_quantity.text.trim()}${_unit.text.trim()}・${_location.label}・'
+                        '${_expiry == null ? '期限なし' : formatDateJa(_expiry!)}',
+                        style: textTheme.bodySmall,
                       ),
-                      child: const Text('追加'),
                     ),
+                    const SizedBox(width: 8),
+                    _inlineAdd(),
                   ],
                 ),
               ),

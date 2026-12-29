@@ -19,7 +19,16 @@
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="冷蔵庫の在庫を家族で共有するアプリ">
-  <meta name="theme-color" content="#00796B">
+  <!-- 時刻のまわりと、Safari の帯のまわりの色。画面の地の色（lib/theme.dart の ground）に合わせる（F-052） -->
+  <meta name="theme-color" content="#E9F0F2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0E1B1A" media="(prefers-color-scheme: dark)">
+  <style>
+    :root { color-scheme: light dark; }
+    html, body { background-color: #E9F0F2; }
+    @media (prefers-color-scheme: dark) {
+      html, body { background-color: #0E1B1A; }
+    }
+  </style>
 
   <!--
     Uncomment the tag below to lay the app out underneath the parts of the
