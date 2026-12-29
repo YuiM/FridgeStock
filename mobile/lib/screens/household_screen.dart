@@ -21,11 +21,14 @@ class _HouseholdScreenState extends State<HouseholdScreen> {
   SessionStore get session => widget.session;
   bool _busy = false;
 
-  /// この7日の記録（F-024）。読み込み中は null
-  ({Activity activity, DiscardSummary? discards})? _record;
+  /// この7日の記録（F-024）。読み込み中・読めなかったときは null
+  Activity? _activity;
+
+  /// この30日で捨てた物。記録とは別に読む（片方だけ読めなくても、もう片方は出す）
+  DiscardSummary? _discards;
 
   /// 記録を読めなかった
-  bool _recordFailed = false;
+  bool _activityFailed = false;
 
   @override
   void initState() {
@@ -36,16 +39,17 @@ class _HouseholdScreenState extends State<HouseholdScreen> {
   }
 
   Future<void> _loadRecord() async {
-    if (_recordFailed) setState(() => _recordFailed = false);
-    try {
-      // 捨てた物の内訳だけ読めなくても、記録は出す
-      final discards = session.api.fetchDiscardSummary().then<DiscardSummary?>((d) => d, onError: (_) => null);
-      final activity = await session.api.fetchActivity();
-      final record = (activity: activity, discards: await discards);
-      if (mounted) setState(() => _record = record);
-    } on Exception {
-      if (mounted) setState(() => _recordFailed = true);
-    }
+    if (_activityFailed) setState(() => _activityFailed = false);
+    final (activity, discards) = await (
+      session.api.fetchActivity().then<Activity?>((a) => a, onError: (_) => null),
+      session.api.fetchDiscardSummary().then<DiscardSummary?>((d) => d, onError: (_) => null),
+    ).wait;
+    if (!mounted) return;
+    setState(() {
+      _activity = activity;
+      _discards = discards ?? _discards;
+      _activityFailed = activity == null;
+    });
   }
 
   Future<void> _run(Future<void> Function() action, {String? done}) async {
@@ -165,9 +169,9 @@ class _HouseholdScreenState extends State<HouseholdScreen> {
                 ),
               ),
               const SizedBox(height: 24),
-              if (_record case final r?)
-                ActivityPanel(activity: r.activity, discards: r.discards)
-              else if (_recordFailed)
+              if (_activity case final a?)
+                ActivityPanel(activity: a, discards: _discards)
+              else if (_activityFailed) ...[
                 Wrap(
                   key: const ValueKey('activity-failed'),
                   spacing: 8,
@@ -180,8 +184,10 @@ class _HouseholdScreenState extends State<HouseholdScreen> {
                       child: const Text('再読み込み'),
                     ),
                   ],
-                )
-              else
+                ),
+                if (_discards?.label case final label?)
+                  Text(label, key: const ValueKey('discard-summary'), style: const TextStyle(fontSize: 16, height: 1.5)),
+              ] else
                 const LinearProgressIndicator(),
               const SizedBox(height: 24),
               ListTile(

@@ -815,10 +815,18 @@ void main() {
       await tester.tap(find.byTooltip('1増やす'));
       await tester.pumpAndSettle();
       expect(find.text('目安はありません。いまの内容：2個・冷蔵・期限なし'), findsOneWidget);
+      // キーボードで打っても、いまの内容に出る
+      await tester.enterText(find.widgetWithText(TextFormField, '数量'), '3');
+      await tester.pump();
+      expect(find.text('目安はありません。いまの内容：3個・冷蔵・期限なし'), findsOneWidget);
+      await tester.enterText(find.widgetWithText(TextFormField, '単位'), '房');
+      await tester.pump();
+      expect(find.text('目安はありません。いまの内容：3房・冷蔵・期限なし'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('guess-add')));
       await tester.pumpAndSettle();
       expect(backend.items.single['name'], '謎の食材');
-      expect(backend.items.single['quantity'], 2);
+      expect(backend.items.single['quantity'], 3);
+      expect(backend.items.single['unit'], '房');
       expect(backend.items.single['expiry_date'], null);
     });
 

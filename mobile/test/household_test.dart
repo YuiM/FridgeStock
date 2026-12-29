@@ -131,17 +131,36 @@ void main() {
   });
 
   testWidgets('記録がまだない・読めないときも、招待コードは使える（F-024）', (tester) async {
-    final (backend, _) = await pumpApp(tester, setup: (b) => b.activity = null);
+    final (backend, _) = await pumpApp(tester, setup: (b) {
+      b.activity = null;
+      b.discards = [
+        {'id': 'd1', 'name': '豆腐', 'quantity': 1, 'unit': '丁', 'discarded_at': '2026-12-28T03:00:00Z'},
+      ];
+    });
     await tester.tap(find.byTooltip('家族'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('activity-failed')), findsOneWidget);
     expect(find.text('ABCD-EFGH'), findsOneWidget);
+    // 記録だけ読めなくても、捨てた物は出す
+    expect(find.text('この30日で捨てた物：1回（豆腐）'), findsOneWidget);
 
     backend.activity = FakeBackend().activity;
     await tester.tap(find.text('再読み込み'));
     await tester.pumpAndSettle();
     expect(find.text('まだありません。食材を追加すると、その日に印が付きます。'), findsOneWidget);
     expect(find.byKey(const ValueKey('activity-failed')), findsNothing);
+    expect(find.text('この30日で捨てた物：1回（豆腐）'), findsOneWidget);
+  });
+
+  testWidgets('捨てた物だけ読めなくても、この7日の記録は出る（F-024）', (tester) async {
+    await pumpApp(tester, setup: (b) {
+      b.discards = null;
+      b.activity = {...b.activity!, 'active_days': ['2026-12-29'], 'added': 2};
+    });
+    await tester.tap(find.byTooltip('家族'));
+    await tester.pumpAndSettle();
+    expect(find.text('追加した物：2品'), findsOneWidget);
+    expect(find.byKey(const ValueKey('discard-summary')), findsNothing);
   });
 
   testWidgets('幅360px・文字2倍でも、この7日の記録がはみ出さない（F-024）', (tester) async {

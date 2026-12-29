@@ -69,6 +69,7 @@ pub async fn activity(pool: &SqlitePool, hh: &str, days: i64) -> AppResult<Activ
 
     // アプリの追加はすべて「よく買う物」に日時が残る。そこにない物（PC の管理画面で足した物など）だけ在庫の日時で数える。
     // 在庫の created_at は「使った」の取り消しでも新しくなるので、両方にある物は「よく買う物」のほうを信じる
+    // （「よく買う物」に前からある名前を PC で足した分は数えられない。F-024 段階2）
     let known: HashSet<&str> = quick_adds.iter().map(|(key, _)| key.as_str()).collect();
     let mut added: HashSet<String> =
         quick_adds.iter().filter(|(_, t)| in_window(*t)).map(|(key, _)| key.clone()).collect();

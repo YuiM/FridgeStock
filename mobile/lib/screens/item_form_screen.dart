@@ -590,7 +590,8 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                     textAlign: TextAlign.center,
                     decoration: const InputDecoration(labelText: '数量'),
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    onChanged: (_) => _touch(_Field.quantity),
+                    // 名前の下の「いまの内容」も書き直す（F-044）
+                    onChanged: (_) => setState(() => _touch(_Field.quantity)),
                     validator: (v) {
                       final q = double.tryParse(v ?? '');
                       if (q == null || q < 0) return '0以上の数値';
@@ -610,7 +611,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
                   child: TextFormField(
                     controller: _unit,
                     decoration: const InputDecoration(labelText: '単位'),
-                    onChanged: (_) => _touch(_Field.unit),
+                    onChanged: (_) => setState(() => _touch(_Field.unit)),
                   ),
                 ),
               ],
