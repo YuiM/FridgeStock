@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../models/activity.dart';
 import '../models/household.dart';
 import '../models/item.dart';
 
@@ -165,6 +166,12 @@ class ApiClient {
         _uri('/api/discards/summary', {'days': '$days', if (limit != null) 'limit': '$limit'}),
         headers: _headers()));
     return DiscardSummary.fromJson(body as Map<String, dynamic>);
+  }
+
+  /// この [days] 日の記録（F-024）
+  Future<Activity> fetchActivity({int days = 7}) async {
+    final body = await _send(() => _client.get(_uri('/api/activity', {'days': '$days'}), headers: _headers()));
+    return Activity.fromJson(body as Map<String, dynamic>);
   }
 
   // ---------- よく買う物（家族で共有） ----------

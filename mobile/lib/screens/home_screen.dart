@@ -419,10 +419,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildList(BuildContext context) {
-    final discards = switch (store.discards?.label) {
-      final label? => SliverToBoxAdapter(child: _DiscardRow(label: label)),
-      null => null,
-    };
     return RefreshIndicator(
       // 引っぱって更新：在庫と一緒に、家族の「よく買う物」も読み直す
       onRefresh: () => Future.wait([store.refresh(keepOnFailure: true), widget.quickAdd?.refresh() ?? Future.value()]),
@@ -453,10 +449,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           if (store.loading && (store.hideList || store.items.isEmpty && store.stockCheck == null))
             const SliverToBoxAdapter(child: LinearProgressIndicator()),
-          // 捨てた物は一覧の下に置く（初めて捨てたときに出ても、行がずれない。F-035）。食材がなければ上に出す
-          if (_rows().isEmpty && !_searching && !store.hideList) ?discards,
           ..._buildBody(context),
-          if (_rows().isNotEmpty && !store.hideList) ?discards,
           const SliverToBoxAdapter(child: SizedBox(height: 24)),
         ],
       ),
@@ -597,30 +590,6 @@ class _GoneRow {
   /// 消えたときの場所の絞り込みと検索
   final StorageLocation? filter;
   final String query;
-}
-
-/// この30日で捨てた物（F-004）。家族みんなが「何をよく捨てるか」に気づけるように
-class _DiscardRow extends StatelessWidget {
-  const _DiscardRow({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      key: const ValueKey('discard-summary'),
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(Icons.delete_sweep_outlined, size: 18, color: scheme.error),
-          const SizedBox(width: 6),
-          Expanded(child: Text(label, style: Theme.of(context).textTheme.bodyMedium)),
-        ],
-      ),
-    );
-  }
 }
 
 class _LocationFilter extends StatelessWidget {
