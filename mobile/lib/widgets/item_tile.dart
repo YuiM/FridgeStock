@@ -13,7 +13,7 @@ Color expiryColor(ExpiryStatus status, BuildContext context) => switch (status) 
 /// 文字がこの倍率より大きいときは、ボタンを名前の下に移す（F-039：名前・数量・期限を切らない）
 const stackedTextScale = 1.3;
 
-bool _isStacked(BuildContext context) => MediaQuery.textScalerOf(context).scale(16) / 16 > stackedTextScale;
+bool isStackedText(BuildContext context) => MediaQuery.textScalerOf(context).scale(16) / 16 > stackedTextScale;
 
 /// 一覧の1行。期限は棚の札（ExpiryShelf）が言うので、ここでは日数だけを添える
 class ItemTile extends StatelessWidget {
@@ -95,7 +95,7 @@ class _RowBody extends StatelessWidget {
         onPressed: onConsume,
       ),
     ];
-    final stacked = _isStacked(context);
+    final stacked = isStackedText(context);
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: 16, vertical: stacked ? 14 : 8),
       child: stacked
@@ -164,7 +164,7 @@ class GoneTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     // 文字が大きいときは印を省き、名前に元の行と同じ幅を使う。ボタンの分の高さが空くので、名前も案内も切らずに入る
-    final stacked = _isStacked(context);
+    final stacked = isStackedText(context);
     return ColoredBox(
       color: scheme.surface,
       child: Stack(

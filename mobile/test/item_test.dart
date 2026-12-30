@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fridgestock/models/item.dart';
-import 'package:fridgestock/screens/item_form_screen.dart' show partialDiscardChoices;
+import 'package:fridgestock/models/used_amount.dart';
 import 'package:fridgestock/state/inventory_store.dart';
 
 Item _item({DateTime? expiry, double quantity = 1}) => Item(

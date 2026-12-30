@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/api_client.dart';
 import '../models/item.dart';
+import '../models/meal_ideas.dart';
 import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
 import '../state/session_store.dart';
@@ -331,6 +332,60 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  /// 数量が古いかもしれないあいだは「作った」を出さない（F-050）
+  OnCooked? get _onCooked => store.unsure ? null : _cook;
+
+  /// 献立を作った（F-006 段階2）。使った物をまとめて減らす
+  Future<void> _cook(MealIdea idea, List<({Item item, double amount})> uses) async {
+    // 行の「使った」「捨てた」で、いま無くなるところの物は二重に減らさない
+    final mine = [for (final u in uses) if (_finishing.add(u.item.id)) u];
+    if (mine.isEmpty) return;
+    // 消えた行は同じ場所に残す（F-035）。上の行から順に用意する（下の行は、上の行の次に置くため）
+    final ids = {for (final u in mine) u.item.id};
+    final rows = [for (final i in store.items) if (ids.contains(i.id)) _prepareGone(i, '使い切りました')];
+    var used = const <UsedStock>[];
+    try {
+      final outcome = await store.cook(mine);
+      used = outcome.used;
+      _showSnack(
+        [
+          if (used.isNotEmpty) '${idea.name}：${used.map((u) => u.label).join('、')}',
+          if (outcome.missing.isNotEmpty)
+            '${outcome.missing.map((n) => '「$n」').join()}はもう在庫になかったので、減らしていません',
+        ].join('。'),
+        action: _undoCookAction(used),
+      );
+    } on CookFailure catch (e) {
+      used = e.used;
+      _showSnack(
+        [if (used.isNotEmpty) used.map((u) => u.label).join('、'), e.message].join('。'),
+        action: _undoCookAction(used),
+      );
+    } on ApiException catch (e) {
+      _showSnack(e.message);
+    } finally {
+      _finishing.removeAll(ids);
+      for (final r in rows) {
+        _settleGone(r, gone: used.any((u) => u.after == null && u.before.id == r.item.id));
+      }
+    }
+  }
+
+  SnackBarAction? _undoCookAction(List<UsedStock> used) =>
+      used.isEmpty ? null : SnackBarAction(label: '取り消す', onPressed: () => _undoCook(used));
+
+  Future<void> _undoCook(List<UsedStock> used) async {
+    try {
+      await store.undoCook(used);
+      for (final u in used) {
+        _dropGone(u.before);
+      }
+      _showSnack('${used.map((u) => '「${u.before.name}」').join()}を元に戻しました');
+    } on ApiException catch (e) {
+      _showSnack(e.message);
+    }
+  }
+
   Future<void> _undoBulk(BulkAddResult result) async {
     try {
       await result.undo(store, widget.quickAdd);
@@ -445,6 +500,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: UseSoonCard(
                 stock: [...store.all, for (final g in _visibleGone) g.item],
                 today: DateTime.now(),
+                onCooked: _onCooked,
               ),
             ),
           if (store.loading && (store.hideList || store.items.isEmpty && store.stockCheck == null))
@@ -564,7 +620,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (shelf == hintShelf)
         SliverToBoxAdapter(
           // 使い切った直後の行を残しているあいだは、ヒントも変えない（高さが変わって一覧がずれないように。F-035）
-          child: MealHintRow(stock: [...store.all, for (final g in _visibleGone) g.item], today: today),
+          child: MealHintRow(stock: [...store.all, for (final g in _visibleGone) g.item], today: today, onCooked: _onCooked),
         ),
       const SliverToBoxAdapter(child: ShelfEdge()),
     ];

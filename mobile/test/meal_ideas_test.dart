@@ -107,4 +107,11 @@ void main() {
     final names = {for (final g in FoodGuide.all) g.name};
     expect(dishIngredients.where((n) => !names.contains(n)), isEmpty);
   });
+
+  test('1つの献立の中で、同じ材料を2回挙げない（「作った」で同じ在庫を二重に減らさないように）', () {
+    for (final needs in dishNeeds) {
+      final foods = needs.expand((n) => n.split('|')).toList();
+      expect(foods.toSet().length, foods.length, reason: '$needs');
+    }
+  });
 }

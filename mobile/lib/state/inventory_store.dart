@@ -343,6 +343,67 @@ class InventoryStore extends ChangeNotifier {
     return result;
   }
 
+  /// 献立に使った物をまとめて減らす（F-006 段階2）。量を選んでいるあいだに家族が使った分をもう一度減らさないように、
+  /// いまの在庫を読んでから、残っている分だけを減らす。途中で失敗したら、そこまでに減らした分を
+  /// [CookFailure] に入れて投げる（取り消せるように）
+  Future<CookOutcome> cook(List<({Item item, double amount})> uses) async {
+    final stock = await api.fetchItems();
+    final used = <UsedStock>[];
+    final missing = <String>[];
+    for (final (i, u) in uses.indexed) {
+      final before = stock.where((s) => s.id == u.item.id && s.quantity > 0).firstOrNull;
+      if (before == null) {
+        missing.add(u.item.name);
+        continue;
+      }
+      final amount = u.amount < before.quantity ? u.amount : before.quantity;
+      try {
+        final after = await api.consumeItem(before.id, amount);
+        used.add(UsedStock(before: before, amount: amount, after: after));
+      } on ApiException catch (e) {
+        if (e.noReply) unsure = true;
+        await refresh(keepOnFailure: e.noReply);
+        final rest = [for (final r in uses.skip(i + 1)) '「${r.item.name}」'].join();
+        throw CookFailure(
+          [
+            e.noReply
+                ? '返事がなく、「${before.name}」を減らせたか分かりません。一覧で確かめてください'
+                : '「${before.name}」を減らせませんでした（${e.message}）',
+            if (rest.isNotEmpty) '$restはまだ減らしていません',
+          ].join('。'),
+          used,
+          statusCode: e.statusCode,
+        );
+      }
+    }
+    await refresh();
+    return CookOutcome(used: used, missing: missing);
+  }
+
+  /// [cook] を取り消す。その間に家族が使った分を戻さないように、いまの在庫を読み、減らした分だけを足す。
+  /// 使い切って消えた物は同じ内容で作り直す
+  Future<void> undoCook(List<UsedStock> used) async {
+    final stock = await api.fetchItems();
+    for (final (i, u) in used.indexed) {
+      final now = stock.where((s) => s.id == u.before.id).firstOrNull;
+      final rest = [for (final r in used.skip(i + 1)) '「${r.before.name}」'].join();
+      final note = rest.isEmpty ? '' : '。$restはまだ戻していません';
+      try {
+        await _change<void>(
+          () => now == null
+              ? api.createItem(_copyOf(u.before, quantity: u.amount))
+              : api.setQuantity(now.id, now.quantity + u.amount),
+          unsureMessage: '返事がなく、「${u.before.name}」を戻せたか分かりません。一覧で確かめてください$note',
+        );
+      } on ApiException catch (e) {
+        if (e.statusCode == null) rethrow; // 届いたか分からないときの案内は、もう付いている
+        await refresh();
+        throw ApiException('「${u.before.name}」を戻せませんでした（${e.message}）$note', statusCode: e.statusCode);
+      }
+    }
+    await refresh();
+  }
+
   /// 捨てる（F-004）。「使った」とは別に数える。[amount] を省略すると残り全部（④ 一部だけ捨てる）
   Future<DiscardOutcome> discard(Item item, {double? amount}) async {
     final r = await _change(() => api.discardItem(item.id, amount: amount));
@@ -468,6 +529,39 @@ class InventoryStore extends ChangeNotifier {
     }
     await refresh();
   }
+}
+
+/// 献立に使って減らした在庫1つ
+class UsedStock {
+  const UsedStock({required this.before, required this.amount, required this.after});
+
+  /// 減らす直前の在庫
+  final Item before;
+
+  /// 実際に減らした量
+  final double amount;
+
+  /// 減らしたあとの在庫。使い切って消えたら null
+  final Item? after;
+
+  /// お知らせに出す言い方（「卵」残り 8個）
+  String get label => after == null ? '「${before.name}」使い切り' : '「${before.name}」残り ${after!.quantityLabel}';
+}
+
+/// [InventoryStore.cook] の結果
+class CookOutcome {
+  const CookOutcome({required this.used, required this.missing});
+
+  final List<UsedStock> used;
+
+  /// 量を選んでいるあいだに家族が使い切っていて、減らさなかった物の名前
+  final List<String> missing;
+}
+
+/// [InventoryStore.cook] の途中で失敗した（[used] はそれまでに減らした分）
+class CookFailure extends ApiException {
+  CookFailure(super.message, this.used, {super.statusCode});
+  final List<UsedStock> used;
 }
 
 /// [InventoryStore.discard] の結果
