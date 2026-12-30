@@ -28,6 +28,9 @@ const familySyncInterval = Duration(seconds: 30);
 /// 画面に触れてからこの時間は、一定時間ごとの読み直しを待つ（押そうとした行が動かないように。F-035）
 const familySyncTouchPause = Duration(seconds: 5);
 
+/// 「作った」の画面を閉じてからこの時間は、ホームの押下を受け流す（閉じる動きの 200ms より長く）
+const cookedTapPause = Duration(milliseconds: 600);
+
 /// 使い切った・捨てた行を、最後に画面に触れてからこの時間は同じ場所に残す（F-035）
 const goneRowHold = Duration(seconds: 3);
 
@@ -66,6 +69,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// 最後の1つを使っている・捨てている通信中の在庫（二度押しで2回送らないように）
   final _finishing = <String>{};
+
+  /// 「作った」の画面を閉じた直後（[cookedTapPause]）は、ホームのどこを押しても何も起きない。
+  /// 「○品を減らす」の二度押しが、閉じる途中に下の行の「使った」に当たらないように
+  Timer? _cookedPause;
 
   @override
   void initState() {
@@ -108,6 +115,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _syncTimer?.cancel();
     _touchPause?.cancel();
     _goneTimer?.cancel();
+    _cookedPause?.cancel();
     _lifecycle.dispose();
     _debounce?.cancel();
     _searchController.dispose();
@@ -337,6 +345,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// 献立を作った（F-006 段階2）。使った物をまとめて減らす
   Future<void> _cook(MealIdea idea, List<({Item item, double amount})> uses) async {
+    _cookedPause?.cancel();
+    setState(() {
+      _cookedPause = Timer(cookedTapPause, () => setState(() => _cookedPause = null));
+    });
     // 行の「使った」「捨てた」で、いま無くなるところの物は二重に減らさない
     final mine = [for (final u in uses) if (_finishing.add(u.item.id)) u];
     if (mine.isEmpty) return;
@@ -418,7 +430,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _touchPause = Timer(familySyncTouchPause, () {});
         if (_goneTimer?.isActive ?? false) _holdGone();
       },
-      child: _buildScaffold(context),
+      child: AbsorbPointer(absorbing: _cookedPause != null, child: _buildScaffold(context)),
     );
   }
 

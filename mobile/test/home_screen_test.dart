@@ -39,6 +39,9 @@ class FakeBackend {
   /// ここに入れた操作は、サーバーに断られる
   final refuse = <String>{};
 
+  /// 「使った」が届いた在庫の id（届いた順）
+  final consumed = <String>[];
+
   /// この id の在庫の「使った」だけ、サーバーに断られる
   String? refuseConsumeOf;
 
@@ -138,6 +141,7 @@ class FakeBackend {
         }
         final consume = RegExp(r'^/api/items/(\w+)/consume$').firstMatch(path);
         if (req.method == 'POST' && consume != null) {
+          consumed.add(consume.group(1)!);
           final item = items.firstWhere((i) => i['id'] == consume.group(1));
           final amount = (jsonDecode(req.body)['amount'] as num).toDouble();
           item['quantity'] = (item['quantity'] as num) - amount;
@@ -655,6 +659,8 @@ void main() {
 
     Future<void> record(WidgetTester tester) async {
       await tester.tap(find.byKey(const ValueKey('cook-record')));
+      // 閉じた直後は、押しても受け流す
+      await tester.pump(cookedTapPause);
       await tester.pumpAndSettle();
     }
 
@@ -727,6 +733,61 @@ void main() {
       expect(of(backend, '卵')!['quantity'], 3);
       expect(of(backend, '鶏もも肉'), isNull);
     });
+
+    testWidgets('「○品を減らす」を二度押ししても、下にある関係のない行は減らない', (tester) async {
+      final backend = await openCook(tester, more: (b) {
+        // ボタンの真下のどこを押しても行の「使った」に当たるように、たくさん並べる
+        for (var i = 0; i < 30; i++) {
+          b.seed('ラップ$i', quantity: 5, expiry: inDays(20));
+        }
+      });
+      // 返事が早いと、お知らせが先に行を覆ってしまう。本物の通信のように待たせる
+      backend.delay = const Duration(milliseconds: 100);
+      final rect = tester.getRect(find.byKey(const ValueKey('cook-record')));
+      // ボタンの真下にある行の「使った」
+      final under = tester
+          .widgetList<OutlinedButton>(find.descendant(of: find.byType(ItemTile), matching: find.byType(OutlinedButton)))
+          .map((w) => tester.getCenter(find.byWidget(w)))
+          .firstWhere(rect.contains);
+      await tester.tapAt(under);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.tapAt(under);
+      }
+      backend.delay = Duration.zero;
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(backend.consumed, ['1', '2', '3']);
+      expect(of(backend, '卵')!['quantity'], 9);
+      expect(find.text('取り消す'), findsOneWidget);
+      // 少したてば、ふつうに押せる
+      await tester.pump(cookedTapPause);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('consume-2')));
+      await tester.pumpAndSettle();
+      expect(of(backend, '卵')!['quantity'], 8);
+    });
+
+    for (final (what, message) in [
+      ('返事切れ', '返事がなく、「卵」を戻せたか分かりません。一覧で確かめてください。「玉ねぎ」はまだ戻していません'),
+      ('拒否', '「卵」を戻せませんでした（断られました）。「玉ねぎ」はまだ戻していません'),
+    ]) {
+      testWidgets('取り消しの2品目が$whatのとき、戻した物はそのまま、まだの物を知らせる', (tester) async {
+        final backend = await openCook(tester);
+        await record(tester);
+        // 1品目（鶏もも肉）は作り直し、2品目（卵）は数量を戻す
+        (what == '拒否' ? backend.refuse : backend.loseReply).add('PATCH /api/items/:id');
+        await tester.tap(find.text('取り消す'));
+        await tester.pumpAndSettle();
+        expect(find.text(message), findsOneWidget);
+        expect(of(backend, '鶏もも肉')!['quantity'], 1);
+        expect(of(backend, '卵')!['quantity'], what == '拒否' ? 9 : 10);
+        expect(of(backend, '玉ねぎ')!['quantity'], 1);
+        // 一覧は、読み直した本当の数量
+        expect(find.widgetWithText(ItemTile, '鶏もも肉'), findsOneWidget);
+        expect(find.textContaining(what == '拒否' ? '9個' : '10個'), findsOneWidget);
+      });
+    }
 
     testWidgets('全部「減らさない」なら押せない', (tester) async {
       await openCook(tester);

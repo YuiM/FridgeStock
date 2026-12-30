@@ -43,6 +43,26 @@ void main() {
     }
   });
 
+  test('何回分か入った袋・パックは減らさない。1つずつ数えていれば1つ、肉・魚の1パックは全部', () {
+    for (final i in [
+      item('ベーコン', 1, 'パック'),
+      item('ウインナー', 2, '袋'),
+      item('ミニトマト', 1, 'パック'),
+      item('ピーマン', 1, '袋'),
+      item('卵', 1, 'パック'),
+      item('たまご', 1, 'Ｐ'),
+      item('玉ねぎ', 1, 'ネット'),
+      item('バナナ', 1, '房'),
+    ]) {
+      expect(initialUsed(i), 0, reason: '${i.name} ${i.quantityLabel}');
+    }
+    expect(initialUsed(item('ウインナー', 6, '本')), 1);
+    expect(initialUsed(item('ピーマン', 4, '個')), 1);
+    for (final n in ['豚こま', '鮭', 'ほうれん草', 'しめじ']) {
+      expect(initialUsed(item(n, 1, 'パック')), 1, reason: n);
+    }
+  });
+
   test('最初に選ぶ量は、いつも選択肢の中にあり、在庫を超えない', () {
     for (final name in dishIngredients.toSet()) {
       for (final unit in ['個', '本', 'パック', '枚', 'g', 'ml', 'kg', '']) {
