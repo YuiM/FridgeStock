@@ -30,7 +30,7 @@ if [ "$STEP" != --swap-only ]; then
   (cd "$REPO/backend" && PATH=/opt/homebrew/opt/rustup/bin:$PATH cargo build --release --quiet)
   if [ -n "$ORIGIN" ]; then
     # ブラウザ版（iPhone などは Safari で開いて「ホーム画面に追加」）を同じアドレスで配る
-    echo "==> ブラウザ版をビルド（接続先 $ORIGIN）"
+    echo "==> ブラウザ版をビルド（接続先 ${ORIGIN}）"
     (cd "$REPO/mobile" && flutter build web --release --dart-define=API_BASE_URL="$ORIGIN" >/dev/null)
   fi
 fi
@@ -53,7 +53,7 @@ fi
 if [ -n "$ORIGIN" ]; then
   ENV_EXTRA="<key>APP_ENV</key><string>production</string>
       <key>CORS_ALLOWED_ORIGINS</key><string>$ORIGIN</string>"
-  echo "==> 本番設定（CORS: $ORIGIN）"
+  echo "==> 本番設定（CORS: ${ORIGIN}）"
 else
   ENV_EXTRA=""
   echo "==> CORS は全オリジン許可（Tailscale のアドレスが決まったら FRIDGESTOCK_ORIGIN を付けて再実行）"
@@ -115,7 +115,7 @@ register() {
     launchctl bootstrap "gui/$UID_NUM" "$AGENTS/$label.plist" && return 0
     sleep 2
   done
-  echo "launchd に登録できません（$label）" >&2
+  echo "launchd に登録できません（${label}）" >&2
   return 1
 }
 register com.fridgestock.server

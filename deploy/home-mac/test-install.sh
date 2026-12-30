@@ -74,4 +74,10 @@ registered && [ "$(tries)" = 2 ] || fail "1回断られたら、もう一度だ�
 if run 0 99; then fail "登録できないのに成功と言った"; fi
 [ "$(tries)" = 5 ] || fail "登録は5回でやめる"
 
+# macOS の bash 3.2 は、文字の設定が UTF-8 だと、変数名のすぐ後ろの全角文字まで変数名として読んで止まる（F-056）。
+# CI の bash は新しくて再現しないので、書き方で見つける。全角文字の前では ${LOG} のように囲む
+if LC_ALL=C grep -nE '\$[A-Za-z_][A-Za-z0-9_]*[^ -~[:space:]]' "$HERE"/*.sh; then
+  fail "全角文字のすぐ前の変数は、波かっこで囲む"
+fi
+
 echo "OK：install.sh の登録のやり直し"

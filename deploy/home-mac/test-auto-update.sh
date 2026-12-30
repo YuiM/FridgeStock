@@ -91,7 +91,7 @@ check() {
   if [ "$code" = "$2" ] && [ "$page" = "$3" ] && [[ "$out" == *"$4"* ]] && [[ "$out" != *secret.example* ]] && [ ! -d "$H/auto-update.lock" ]; then
     echo "○ $1"
   else
-    echo "× $1（終了コード $code・画面 $page）：$out"; FAIL=1
+    echo "× ${1}（終了コード ${code}・画面 ${page}）：$out"; FAIL=1
   fi
 }
 
@@ -113,9 +113,9 @@ check "ビルドに失敗したら、動いているサーバーに触らない"
 [ "$(cat "$PIDF")" = "$PID0" ] || { echo "× ビルドの失敗でサーバーを入れ直した"; FAIL=1; }
 for m in dead open; do
   echo $m > backend/src/mode; echo "bad-$m" > mobile/lib/app; commit "$m"
-  check "失敗したら前の版に戻す（$m）" 20 v2 "前の版に戻しました"
+  check "失敗したら前の版に戻す（${m}）" 20 v2 "前の版に戻しました"
   echo "$m" >> README.md; commit "docs-$m"
-  check "失敗した中身は、文書のコミットのあともくり返し試さない（$m）" 10 v2 "前に反映に失敗"
+  check "失敗した中身は、文書のコミットのあともくり返し試さない（${m}）" 10 v2 "前に反映に失敗"
 done
 [ "$(cat "$H/deployed-sha")" = "$GOOD" ] || { echo "× 失敗したときに版の記録が変わった"; FAIL=1; }
 echo ok > backend/src/mode; echo stuck > mobile/lib/app; commit stuck
