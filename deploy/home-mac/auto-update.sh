@@ -41,7 +41,7 @@ mkdir -p "$LOG_DIR" "$(dirname "$SRC")"
 # 前の回が強制終了でロックを残したときは、その番号のプロセスがいないことを確かめて引き継ぐ
 if ! mkdir "$LOCK" 2>/dev/null; then
   OWNER="$(cat "$LOCK/pid" 2>/dev/null)"
-  [ -n "$OWNER" ] || stop_here "ほかの反映が始まったところか、止まっている（$LOCK）"
+  [ -n "$OWNER" ] || stop_here "ほかの反映が始まったところか、止まっている（${LOCK}）"
   kill -0 "$OWNER" 2>/dev/null && stop_here "ほかの反映が動いている"
 fi
 echo $$ > "$LOCK/pid"
@@ -93,7 +93,7 @@ rollback() {
       fi
     fi
   fi
-  say "前の版に戻せませんでした。すぐに見てください（$LOG）"
+  say "前の版に戻せませんでした。すぐに見てください（${LOG}）"
   exit 30
 }
 
@@ -112,7 +112,7 @@ URL="http://127.0.0.1:$PORT"
 
 # --- main の最新を、専用の写しに取り出す ---
 if [ ! -d "$SRC/.git" ]; then
-  git clone -q "$(git -C "$REPO" remote get-url origin)" "$SRC" >> "$LOG" 2>&1 || stop_here "GitHub から写しを作れない（$SRC）"
+  git clone -q "$(git -C "$REPO" remote get-url origin)" "$SRC" >> "$LOG" 2>&1 || stop_here "GitHub から写しを作れない（${SRC}）"
 fi
 cd "$SRC" || stop_here "写しが開けない"
 git fetch -q origin main >> "$LOG" 2>&1 || stop_here "GitHub から最新を取れない"
@@ -121,7 +121,7 @@ HEAD_SHA="$(git rev-parse HEAD)"
 
 # --- 反映してよい版か ---
 OLD_SHA="$(cat "$SHA_FILE" 2>/dev/null)"
-git cat-file -e "$OLD_SHA^{commit}" 2>/dev/null || stop_here "いま入っている版が分からない（$SHA_FILE）"
+git cat-file -e "$OLD_SHA^{commit}" 2>/dev/null || stop_here "いま入っている版が分からない（${SHA_FILE}）"
 git merge-base --is-ancestor "$OLD_SHA" "$HEAD_SHA" || stop_here "いま入っている版が main の履歴にない"
 if git diff --quiet "$OLD_SHA" "$HEAD_SHA" -- "${PATHS[@]}"; then
   say "反映するものはない（${OLD_SHA:0:7} のまま）"
@@ -131,7 +131,7 @@ git diff --quiet "$OLD_SHA" "$HEAD_SHA" -- backend/migrations ||
   stop_here "DB の形を変える変更が入っている（backend/migrations）"
 FAILED_SHA="$(cat "$FAILED_FILE" 2>/dev/null)"
 if [ -n "$FAILED_SHA" ] && git diff --quiet "$FAILED_SHA" "$HEAD_SHA" -- "${PATHS[@]}" 2>/dev/null; then
-  stop_here "この中身は前に反映に失敗している（$FAILED_FILE。直した版を main に入れるか、このファイルを消す）"
+  stop_here "この中身は前に反映に失敗している（${FAILED_FILE}。直した版を main に入れるか、このファイルを消す）"
 fi
 CI="$(gh api "repos/{owner}/{repo}/commits/$HEAD_SHA/check-runs" \
   --jq '[.check_runs[].conclusion] | if length == 0 then "none" elif all(. == "success" or . == "skipped" or . == "neutral") then "ok" else "ng" end' 2>/dev/null)"
@@ -139,7 +139,7 @@ CI="$(gh api "repos/{owner}/{repo}/commits/$HEAD_SHA/check-runs" \
 
 # --- ビルド（動いているサーバーには触らない） ---
 FRIDGESTOCK_PORT="$PORT" FRIDGESTOCK_ORIGIN="$ORIGIN" deploy/home-mac/install.sh --build-only >> "$LOG" 2>&1 ||
-  stop_here "ビルドできない（$LOG）"
+  stop_here "ビルドできない（${LOG}）"
 [ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] && git diff --quiet HEAD -- backend/migrations backend/src mobile/lib ||
   stop_here "ビルドの間に写しの中身が変わった"
 
