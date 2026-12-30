@@ -4,6 +4,7 @@ import '../api/api_client.dart';
 import '../models/food_guide.dart';
 import '../models/item.dart';
 import '../models/opened_guide.dart';
+import '../models/used_amount.dart';
 import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
 import '../theme.dart';
@@ -27,14 +28,6 @@ class OpenRequest {
 
   /// 1つだけ開けた（残りの期限は変えない）。false なら全部
   final bool onlyOne;
-}
-
-/// 一部だけ捨てるときに選べる量（整数の数量が2以上のとき。全部は別のボタン）。
-/// 10個の卵なら 1〜5個、3本なら 1・2本。多すぎる選択肢は出さない
-List<double> partialDiscardChoices(double quantity) {
-  if (quantity < 2 || quantity != quantity.roundToDouble()) return const [];
-  final max = (quantity - 1).clamp(1, 5).toInt();
-  return [for (var i = 1; i <= max; i++) i.toDouble()];
 }
 
 /// 追加・編集画面。保存・削除に成功したらスナックバー用のメッセージを返して閉じる。

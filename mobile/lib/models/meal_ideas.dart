@@ -17,12 +17,15 @@ class Dish {
 
 /// ある献立を、いまの在庫で作るとどうなるか
 class MealIdea {
-  const MealIdea({required this.dish, required this.uses, required this.soonCount, required this.nearestDays, required this.missing});
+  const MealIdea({required this.dish, required this.items, required this.soonCount, required this.nearestDays, required this.missing});
 
   final Dish dish;
 
-  /// 家にある材料（在庫の名前）。期限の近い順に選ぶ
-  final List<String> uses;
+  /// 家にある材料。材料ごとに、いちばん期限の近い在庫を1つ選ぶ
+  final List<Item> items;
+
+  /// 家にある材料の名前
+  List<String> get uses => [for (final i in items) i.name];
 
   /// [uses] のうち、期限が近い物の数
   final int soonCount;
@@ -70,7 +73,7 @@ List<MealIdea> mealIdeas(Iterable<Item> stock, DateTime today, {int limit = 5}) 
     if (soonUses.isEmpty || missing.length > 1) continue;
     ideas.add(MealIdea(
       dish: dish,
-      uses: [for (final i in uses) i.name],
+      items: uses,
       soonCount: soonUses.length,
       nearestDays: soonUses.first.daysLeft(today)!,
       missing: missing,
@@ -141,6 +144,9 @@ final _processed = RegExp(
 final _cutSuffix = RegExp(
   r'(?:\(.*|[0-9].*|の?(?:切り身|切身|薄切り|うす切り|切り落とし|細切れ|切れ|ぶろっく|すらいす|かっと)|半分|半玉|肉)$',
 );
+
+/// 献立ごとの材料（テストで、同じ在庫を2回数えないか確かめる）
+Iterable<List<String>> get dishNeeds => _dishes.map((d) => d.needs);
 
 /// 献立の材料に書いた名前（テストで辞書にあるか確かめる）
 Iterable<String> get dishIngredients => _dishes.expand((d) => d.needs).expand((n) => n.split('|'));
