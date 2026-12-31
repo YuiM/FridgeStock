@@ -2572,6 +2572,10 @@ void main() {
       await tester.pumpAndSettle();
       final rows = find.byWidgetPredicate((w) => w is ListTile && '${w.key}'.contains('shopping-'));
       expect(rows, findsNWidgets(2));
+      // 「買った」は名前の下（横に並べると、名前と量が細切れになる。F-057）
+      final name = find.descendant(of: rows.at(0), matching: find.textContaining(RegExp(r'^(ヨーグルト|納豆)$')));
+      final buy = find.descendant(of: rows.at(0), matching: find.widgetWithText(FilledButton, '買った'));
+      expect(tester.getTopLeft(buy).dy, greaterThanOrEqualTo(tester.getBottomLeft(name).dy));
       final below = tester.getTopLeft(rows.at(1));
       await tester.tap(find.descendant(of: rows.at(0), matching: find.text('買った')));
       await tester.pumpAndSettle();

@@ -1,7 +1,11 @@
 // スマホ版（mobile/web/index.html）の「文字サイズに合わせる」script を、そのまま読んで動かす（F-042）。
 // Flutter のテストではブラウザの script を動かせないので、jsdom のあるここに置く
+/// <reference types="node" />
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import html from '../../mobile/web/index.html?raw'
+
+// `?raw` で読むと、index.html を変えたあとに vitest のキャッシュで動かなくなるので、ファイルから直接読む
+const html = readFileSync('../mobile/web/index.html', 'utf8')
 
 const script = /<script id="text-size">([\s\S]*?)<\/script>/.exec(html)?.[1] ?? ''
 const root = document.documentElement
@@ -17,14 +21,31 @@ function run({ touch = 5, apple = true } = {}) {
     addEventListener: (type: string, f: EventListener) => t.addEventListener(type, f, { signal }),
   })
   const css = { supports: (p: string, v: string) => apple && p === 'font' && v === '-apple-system-body' }
+  // jsdom は -apple-system-body を知らず、入れた書体を捨てるので、入れた文字列を覚えておく
+  const styles = new Map<Element, string>()
+  const createElement = (t: string) => {
+    const el = document.createElement(t)
+    const style = el.style
+    Object.defineProperty(el, 'style', {
+      value: {
+        get cssText() { return styles.get(el) ?? '' },
+        set cssText(v: string) { styles.set(el, v); style.cssText = v },
+      },
+    })
+    return el
+  }
+  // 設定が分かるのは、画面に入っていて、iPhone の設定に合わせて変わる書体の要素だけ（ほかは標準の 16px）
+  const computed = (el: Element) => ({
+    fontSize: el.isConnected && /(^|;)\s*font:\s*-apple-system-body\s*(;|$)/.test(styles.get(el) ?? '') ? bodyPx : '16px',
+  })
   const doc = {
     documentElement: root,
-    createElement: (t: string) => document.createElement(t),
+    createElement,
     get hidden() { return document.hidden },
     ...withSignal(document),
   }
   new Function('window', 'document', 'navigator', 'CSS', 'getComputedStyle', script)(
-    { CSS: css, ...withSignal(window) }, doc, { maxTouchPoints: touch }, css, () => ({ fontSize: bodyPx }),
+    { CSS: css, ...withSignal(window) }, doc, { maxTouchPoints: touch }, css, computed,
   )
 }
 
@@ -72,5 +93,16 @@ describe('スマホ版の文字の大きさ', () => {
     bodyPx = '17px'
     window.dispatchEvent(new Event('pageshow'))
     expect(root.style.fontSize).toBe('')
+  })
+
+  it.each([
+    ['visibilitychange', document],
+    ['pageshow', window],
+    ['focus', window],
+  ])('%s だけでも合わせ直す', (type, target) => {
+    run()
+    bodyPx = '34px'
+    target.dispatchEvent(new Event(type))
+    expect(root.style.fontSize).toBe('32px')
   })
 })
