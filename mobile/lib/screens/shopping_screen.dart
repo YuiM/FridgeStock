@@ -7,6 +7,7 @@ import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
 import '../state/shopping_list.dart';
 import '../state/stock_check.dart';
+import '../widgets/item_tile.dart' show isStackedText;
 import '../widgets/snack.dart';
 
 /// 買い物リスト（F-005 段階1）。
@@ -123,12 +124,8 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
       appBar: AppBar(
         title: const Text('買い物リスト'),
         actions: [
-          if (entries != null && entries.isNotEmpty)
-            TextButton.icon(
-              onPressed: () => _copy(entries),
-              icon: const Icon(Icons.copy),
-              label: const Text('コピー'),
-            ),
+          // 文字が大きいときは、題名が切れないように説明の下に移す（F-042）
+          if (entries != null && entries.isNotEmpty && !isStackedText(context)) _copyButton(entries),
         ],
       ),
       body: RefreshIndicator(
@@ -137,6 +134,13 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
       ),
     );
   }
+
+  Widget _copyButton(List<ShoppingEntry> entries) => TextButton.icon(
+        key: const ValueKey('copy-list'),
+        onPressed: () => _copy(entries),
+        icon: const Icon(Icons.copy),
+        label: const Text('コピー'),
+      );
 
   Widget _body(BuildContext context, List<ShoppingEntry>? entries) {
     if (_error != null) {
@@ -172,6 +176,11 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
             style: textTheme.bodySmall,
           ),
         ),
+        if (isStackedText(context))
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Align(alignment: AlignmentDirectional.centerStart, child: _copyButton(entries)),
+          ),
         if (out.isNotEmpty) ...[
           header('切らしている物（${out.length}）'),
           for (final e in out) _tile(e),
@@ -187,43 +196,58 @@ class _ShoppingScreenState extends State<ShoppingScreen> {
   Widget _tile(ShoppingEntry e) {
     final bought = _bought.containsKey(e.name);
     final scheme = Theme.of(context).colorScheme;
+    final name = Text(
+      e.name,
+      style: bought
+          ? TextStyle(decoration: TextDecoration.lineThrough, color: scheme.onSurfaceVariant)
+          : null,
+    );
+    const done = Text('在庫に入れました');
+    final detail = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(e.detail),
+        if (e.lossNote case final note?)
+          Text(
+            note,
+            key: ValueKey('loss-${e.name}'),
+            style: TextStyle(color: scheme.error),
+          ),
+      ],
+    );
+    final button = bought
+        ? TextButton(onPressed: () => _undo(e), child: const Text('取り消す'))
+        : FilledButton.tonal(
+            onPressed: _busy ? null : () => _buy(e),
+            // 少なめの量を提案しているときは、入る量をボタンに出す
+            child: Text(e.suggestedQuantity == null
+                ? '買った'
+                : '${formatQuantity(e.buyQuantity)}${e.template.unit}買った'),
+          );
+    // 文字が大きいときは、名前と量が切れ切れにならないようにボタンを下に移す（F-042）
+    final large = isStackedText(context);
     return ListTile(
       key: ValueKey('shopping-${e.name}'),
       leading: CircleAvatar(
         backgroundColor: scheme.surfaceContainerHighest,
         child: Text(Category.of(e.template.category).emoji, style: const TextStyle(fontSize: 20)),
       ),
-      title: Text(
-        e.name,
-        style: bought
-            ? TextStyle(decoration: TextDecoration.lineThrough, color: scheme.onSurfaceVariant)
-            : null,
-      ),
-      subtitle: bought
-          ? const Text('在庫に入れました')
-          : Column(
+      title: name,
+      subtitle: large
+          ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(e.detail),
-                if (e.lossNote case final note?)
-                  Text(
-                    note,
-                    key: ValueKey('loss-${e.name}'),
-                    style: TextStyle(color: scheme.error),
-                  ),
+                // 押したあとも同じ高さにして、下の「買った」をずらさない
+                IndexedStack(index: bought ? 1 : 0, children: [detail, done]),
+                const SizedBox(height: 8),
+                button,
               ],
-            ),
-      isThreeLine: !bought && e.lossNote != null,
-      trailing: bought
-          ? TextButton(onPressed: () => _undo(e), child: const Text('取り消す'))
-          : FilledButton.tonal(
-              onPressed: _busy ? null : () => _buy(e),
-              // 少なめの量を提案しているときは、入る量をボタンに出す
-              child: Text(e.suggestedQuantity == null
-                  ? '買った'
-                  : '${formatQuantity(e.buyQuantity)}${e.template.unit}買った'),
-            ),
+            )
+          : (bought ? done : detail),
+      isThreeLine: !large && !bought && e.lossNote != null,
+      trailing: large ? null : button,
     );
   }
 

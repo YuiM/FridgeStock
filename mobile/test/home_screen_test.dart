@@ -2452,4 +2452,140 @@ void main() {
       expect(find.textContaining('家にありません'), findsOneWidget);
     });
   });
+
+  group('大きい文字で、どの画面も切れない（F-042）', () {
+    /// 画面にある文字が、省略（…）や枠からのはみ出しで切れていないか
+    void expectNothingCut(WidgetTester tester, String where) {
+      expect(tester.takeException(), isNull, reason: where);
+      for (final p in tester.allRenderObjects.whereType<RenderParagraph>()) {
+        final text = p.text.toPlainText();
+        expect(p.didExceedMaxLines, isFalse, reason: '$where「$text」が省略されている');
+        if (!p.softWrap) {
+          expect(p.getMaxIntrinsicWidth(double.infinity), lessThanOrEqualTo(p.size.width + 0.5),
+              reason: '$where「$text」が枠からはみ出している');
+        }
+      }
+    }
+
+    Future<QuickAddStore> history() async {
+      final quickAdd = QuickAddStore(MemoryQuickAddStorage());
+      for (final (name, qty, unit) in [('ヨーグルト', 4.0, '個'), ('納豆', 3.0, 'パック')]) {
+        await quickAdd.record(ItemInput(
+          name: name,
+          category: 'other',
+          quantity: qty,
+          unit: unit,
+          location: StorageLocation.fridge,
+        ));
+      }
+      return quickAdd;
+    }
+
+    // 標準・ふつうの設定でいちばん大きい字（23px）・2倍（index.html の上限）
+    for (final scale in [1.0, 23 / 17, 2.0]) {
+      for (final width in [360.0, 375.0]) {
+        testWidgets('文字 ${scale.toStringAsFixed(2)}倍・幅 ${width.toInt()}px', (tester) async {
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          tester.view.physicalSize = Size(width, 2400);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          addTearDown(tester.view.reset);
+          await pumpApp(tester, quickAdd: await history(), setup: (b) => b.seed('牛乳'));
+          expectNothingCut(tester, 'ホーム');
+
+          await tester.tap(find.byTooltip('買い物リスト'));
+          await tester.pumpAndSettle();
+          expect(find.text('コピー').hitTestable(), findsOneWidget);
+          expectNothingCut(tester, '買い物リスト');
+          await tester.tap(find.byType(BackButtonIcon));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.byTooltip('家族'));
+          await tester.pumpAndSettle();
+          expectNothingCut(tester, '家族');
+          await tester.tap(find.byType(BackButtonIcon));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('牛乳'));
+          await tester.pumpAndSettle();
+          expectNothingCut(tester, '編集');
+          await tester.tap(find.byIcon(Icons.event));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          // 「31」のような2けたの日が、折り返して「3」に見えない。
+          // 上の見出しは見ない（テスト用の字は数字も全角の幅なので、標準の大きさでも省略になる）
+          for (final p in tester.allRenderObjects.whereType<RenderParagraph>()) {
+            final text = p.text.toPlainText();
+            if (!RegExp(r'^\d{1,2}$').hasMatch(text)) continue;
+            // テスト用の字は数字も全角の幅。実際の数字は、広く見ても全角の 0.6 倍
+            expect(p.getMaxIntrinsicWidth(double.infinity) * 0.6, lessThanOrEqualTo(p.size.width),
+                reason: 'カレンダーの「$text」が折り返している');
+          }
+          await tester.tap(find.text('キャンセル'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byType(BackButtonIcon));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.byKey(const ValueKey('home-add')));
+          await tester.pumpAndSettle();
+          expectNothingCut(tester, '追加');
+          await tester.tap(find.byKey(const ValueKey('open-bulk-add')));
+          await tester.pumpAndSettle();
+          expectNothingCut(tester, 'まとめて追加');
+          await tester.enterText(find.byKey(const ValueKey('bulk-text')), '牛乳、卵 10個');
+          await tester.pumpAndSettle();
+          expectNothingCut(tester, 'まとめて追加（2品）');
+        });
+      }
+    }
+
+    testWidgets('2倍でも、場所に「野菜室」を選んで追加できる', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      tester.view.physicalSize = const Size(375, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      addTearDown(tester.view.reset);
+      final (backend, _) = await pumpApp(tester);
+      await tester.tap(find.byKey(const ValueKey('home-add')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextFormField, '名前'), '白菜');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('location-vegetable')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('location-freezer')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('location-vegetable')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('save-button')));
+      await tester.pumpAndSettle();
+      expect(backend.items.single['location'], 'vegetable');
+    });
+
+    testWidgets('2倍の買い物リストで「買った」を押しても、下の行がずれない', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      tester.view.physicalSize = const Size(375, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      addTearDown(tester.view.reset);
+      final (backend, _) = await pumpApp(tester, quickAdd: await history());
+      await tester.tap(find.byTooltip('買い物リスト'));
+      await tester.pumpAndSettle();
+      final rows = find.byWidgetPredicate((w) => w is ListTile && '${w.key}'.contains('shopping-'));
+      expect(rows, findsNWidgets(2));
+      // 「買った」は名前の下（横に並べると、名前と量が細切れになる。F-057）
+      final name = find.descendant(of: rows.at(0), matching: find.textContaining(RegExp(r'^(ヨーグルト|納豆)$')));
+      final buy = find.descendant(of: rows.at(0), matching: find.widgetWithText(FilledButton, '買った'));
+      expect(tester.getTopLeft(buy).dy, greaterThanOrEqualTo(tester.getBottomLeft(name).dy));
+      final below = tester.getTopLeft(rows.at(1));
+      await tester.tap(find.descendant(of: rows.at(0), matching: find.text('買った')));
+      await tester.pumpAndSettle();
+      expect(backend.items, hasLength(1));
+      expect(find.text('在庫に入れました'), findsOneWidget);
+      expect(tester.getTopLeft(rows.at(1)), below);
+      await tester.tap(find.descendant(of: rows.at(0), matching: find.text('取り消す')));
+      await tester.pumpAndSettle();
+      expect(backend.items, isEmpty);
+      expect(tester.getTopLeft(rows.at(1)), below);
+    });
+  });
 }

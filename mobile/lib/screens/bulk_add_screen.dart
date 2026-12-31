@@ -163,7 +163,8 @@ class _BulkAddScreenState extends State<BulkAddScreen> {
               labelText: '買ってきた物',
               hintText: '牛乳、卵 10個、豆腐',
               helperText: '改行・「、」・空白で区切ります。数量は「卵 10個」「牛乳2本」',
-              helperMaxLines: 2,
+              // 文字が大きくても、書き方の例を途中で切らない（F-042）
+              helperMaxLines: 6,
               border: OutlineInputBorder(),
             ),
           ),
