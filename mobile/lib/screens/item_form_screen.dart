@@ -8,7 +8,7 @@ import '../models/used_amount.dart';
 import '../state/inventory_store.dart';
 import '../state/quick_add_store.dart';
 import '../theme.dart';
-import '../widgets/item_tile.dart' show expiryColor, stackedTextScale;
+import '../widgets/item_tile.dart' show expiryColor, isStackedText;
 import '../widgets/quick_add_bar.dart';
 import '../widgets/remeasure_on_fonts_load.dart';
 import '../widgets/snack.dart';
@@ -347,6 +347,16 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
       initialDate: _expiry ?? _today,
       firstDate: _today.subtract(const Duration(days: 365)),
       lastDate: _today.add(const Duration(days: 365 * 5)),
+      // 7列の幅は決まっているので、2倍の字では「31」が「3」に見える。日付が読める大きさで止める（F-042）
+      builder: (context, child) => Theme(
+        // 見出しの「12月29日(火)」の曜日が切れないように、文字が大きいときは元の大きさを下げておく
+        data: isStackedText(context)
+            ? Theme.of(context).copyWith(
+                datePickerTheme: const DatePickerThemeData(headerHeadlineStyle: TextStyle(fontSize: 22)),
+              )
+            : Theme.of(context),
+        child: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.4, child: child!),
+      ),
     );
     if (picked != null) {
       _touch(_Field.expiry);
@@ -429,6 +439,18 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
         child: const Text('追加'),
       );
 
+  Widget _bulkAddButton([String label = 'まとめて']) => TextButton.icon(
+        key: const ValueKey('open-bulk-add'),
+        onPressed: _saving ? null : _openBulkAdd,
+        icon: const Icon(Icons.playlist_add),
+        label: Text(label),
+      );
+
+  void _selectLocation(StorageLocation l) {
+    _touch(_Field.location);
+    setState(() => _location = l);
+  }
+
   void _showError(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
@@ -437,18 +459,14 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    // 文字が大きいときは、題名が切れないように「まとめて」を下に移し、場所は折り返して並べる（F-042）
+    final large = isStackedText(context);
     return Scaffold(
       appBar: AppBar(
         title: Text(_isEdit ? '食材を編集' : '食材を追加'),
         actions: [
           // 買い物から帰ってきたとき、名前を並べて一度に登録する（F-034）
-          if (!_isEdit)
-            TextButton.icon(
-              key: const ValueKey('open-bulk-add'),
-              onPressed: _saving ? null : _openBulkAdd,
-              icon: const Icon(Icons.playlist_add),
-              label: const Text('まとめて'),
-            ),
+          if (!_isEdit && !large) _bulkAddButton(),
           if (_isEdit)
             IconButton(
               tooltip: '削除',
@@ -463,6 +481,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
           // 下の余白は、ホームから残っているお知らせ（取り消す）に「捨てた」が隠れないため（F-040）
           padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.textScalerOf(context).scale(72)),
           children: [
+            if (!_isEdit && large) Align(alignment: AlignmentDirectional.centerStart, child: _bulkAddButton('まとめて追加')),
             if (!_isEdit && widget.quickAdd != null)
               QuickAddBar(store: widget.store, quickAdd: widget.quickAdd!, enabled: !_saving),
             if (_isEdit)
@@ -627,18 +646,31 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
             const SizedBox(height: 24),
             Text('保管場所', style: textTheme.labelLarge),
             const SizedBox(height: 8),
-            SegmentedButton<StorageLocation>(
-              showSelectedIcon: false,
-              segments: [
-                for (final l in StorageLocation.values)
-                  ButtonSegment(value: l, label: Text(l.label, softWrap: false)),
-              ],
-              selected: {_location},
-              onSelectionChanged: (s) {
-                _touch(_Field.location);
-                setState(() => _location = s.first);
-              },
-            ),
+            // 4つを横に等分すると「野菜室」が切れる
+            if (large)
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final l in StorageLocation.values)
+                    RemeasureOnFontsLoad(child: ChoiceChip(
+                      key: ValueKey('location-${l.name}'),
+                      label: Text(l.label),
+                      selected: _location == l,
+                      onSelected: (_) => _selectLocation(l),
+                    )),
+                ],
+              )
+            else
+              SegmentedButton<StorageLocation>(
+                showSelectedIcon: false,
+                segments: [
+                  for (final l in StorageLocation.values)
+                    ButtonSegment(value: l, label: Text(l.label, softWrap: false)),
+                ],
+                selected: {_location},
+                onSelectionChanged: (s) => _selectLocation(s.first),
+              ),
             const SizedBox(height: 24),
             Text('賞味・消費期限', style: textTheme.labelLarge),
             const SizedBox(height: 4),
@@ -757,7 +789,7 @@ class _OpenedRow extends StatelessWidget {
       onPressed: onOpened,
       child: const Text('開けた'),
     );
-    final stacked = MediaQuery.textScalerOf(context).scale(16) / 16 > stackedTextScale;
+    final stacked = isStackedText(context);
     return Container(
       margin: const EdgeInsets.only(bottom: 24),
       padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),

@@ -29,6 +29,34 @@
       html, body { background-color: #0E1B1A; }
     }
   </style>
+  <!--
+    iPhone・iPad の「文字サイズ」に合わせる（F-042）。Safari は設定を伝えてこないので、設定に合わせて変わる
+    書体（-apple-system-body。標準で 17px）の大きさを測り、その倍率を html の文字の大きさに移す。
+    Flutter は「html の文字の大きさ ÷ 16」を文字の倍率に使う。
+    標準のときは何も変えない。小さい設定でも今までより小さくせず、画面を確かめてある 2倍で止める。
+    テストは web/src/mobileTextSize.test.ts（この script をそのまま読んで動かす）。
+  -->
+  <script id="text-size">
+    (function () {
+      if (!navigator.maxTouchPoints || !window.CSS || !CSS.supports('font', '-apple-system-body')) return;
+      var root = document.documentElement;
+      function apply() {
+        var probe = document.createElement('span');
+        probe.style.cssText = 'font: -apple-system-body; position: absolute; visibility: hidden';
+        root.appendChild(probe);
+        var px = parseFloat(getComputedStyle(probe).fontSize);
+        root.removeChild(probe);
+        if (!(px > 0)) return;
+        var scale = Math.min(2, Math.max(1, px / 17));
+        root.style.fontSize = scale === 1 ? '' : 16 * scale + 'px';
+      }
+      apply();
+      // 設定を変えて戻ってきたときにも合わせる
+      document.addEventListener('visibilitychange', function () { if (!document.hidden) apply(); });
+      window.addEventListener('pageshow', apply);
+      window.addEventListener('focus', apply);
+    })();
+  </script>
 
   <!--
     Uncomment the tag below to lay the app out underneath the parts of the
