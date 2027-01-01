@@ -32,6 +32,7 @@
 - backend: `cargo test` と `cargo clippy --all-targets`（Rust は `PATH=/opt/homebrew/opt/rustup/bin:$PATH` が必要）
 - mobile: `flutter analyze` と `flutter test`（画面の通し確認は `integration_test/`、スキル参照）
 - web: `npm run lint` と `npm test`
+- 在庫を変える操作（使った・捨てた・開けた など）を作った・直したときは、push の前に `fridgestock-app-verify` の「在庫を変える操作を作った・直したとき」の6つを確かめる
 
 ### Flutter
 - Flutter 3.50。Material は `package:material_ui/material_ui.dart` を使う
